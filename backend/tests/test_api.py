@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import SHANGHAI_TZ, Settings, utc_now
+from app.mailer import MailDeliveryError, Mailer
+from app.main import create_app
+from app.matching import MatchingError, generate_derangement
+from app.scheduler import dispatch_pending_reveal_emails
+from app.security import reset_rate_limits
+
+
+class RecordingMailer(Mailer):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings)
+        self.sent: list[dict] = []
+        self.fail_next: bool = False
+
+    async def send_email(
+        self,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        if self.fail_next:
+            self.fail_next = False
+            raise MailDeliveryError("Simulated mail outage")
+        self.sent.append(
+            {
+                "to": to_email,
+                "subject": subject,
+                "text": text_body,
+                "html": html_body,
+            }
+        )
+
+    def last_otp_for(self, email: str) -> str:
+        for item in reversed(self.sent):
+            if item["to"] == email and "验证码" in item["subject"]:
+                return item["subject"].split("：")[-1].strip()
+        raise AssertionError(f"No OTP sent to {email}")
+
+
+@pytest.fixture()
+def env(tmp_path):
+    reset_rate_limits()
+    now = utc_now().astimezone(SHANGHAI_TZ)
+    settings = Settings(
+        secret_key="unit-test-secret-key",
+        admin_password="super-secret-password",
+        database_path=str(tmp_path / "test.db"),
+        frontend_url="https://example.github.io/nkisc-christmas/",
+        cors_origins="https://example.github.io/nkisc-christmas/",
+        default_submission_deadline=(now + timedelta(days=2)).isoformat(),
+        default_reveal_time=(now + timedelta(days=4)).isoformat(),
+        default_event_location="公能楼 A203",
+        otp_ttl_seconds=600,
+        otp_cooldown_seconds=60,
+        otp_max_attempts=5,
+        mail_backend="console",
+        reveal_check_interval_seconds=0,
+    )
+    mailer = RecordingMailer(settings)
+    app = create_app(settings=settings, mailer=mailer)
+    with TestClient(app) as client:
+        yield client, settings, mailer
+
+
+def _admin_headers(client: TestClient, password: str = "super-secret-password") -> dict[str, str]:
+    resp = client.post("/api/admin/login", json={"password": password})
+    assert resp.status_code == 200
+    return {"Authorization": f"Bearer {resp.json()['token']}"}
+
+
+def _submit_user(
+    client: TestClient,
+    mailer: RecordingMailer,
+    email: str,
+    nickname: str,
+    short_desc: str,
+    detailed_desc: str,
+):
+    otp_resp = client.post("/api/public/otp/send", json={"email": email, "purpose": "submit"})
+    assert otp_resp.status_code == 200, otp_resp.text
+    code = mailer.last_otp_for(email.strip().lower())
+    sub_resp = client.post(
+        "/api/public/submissions",
+        json={
+            "email": email,
+            "otp_code": code,
+            "nickname": nickname,
+            "short_description": short_desc,
+            "detailed_description": detailed_desc,
+        },
+    )
+    return sub_resp
+
+
+def test_derangement_properties():
+    with pytest.raises(MatchingError):
+        generate_derangement([])
+    with pytest.raises(MatchingError):
+        generate_derangement([1])
+
+    for n in [2, 3, 5, 11, 20]:
+        items = list(range(n))
+        for _ in range(30):
+            pairs = generate_derangement(items)
+            assert len(pairs) == n
+            givers = [g for g, _ in pairs]
+            receivers = [r for _, r in pairs]
+            assert set(givers) == set(items)
+            assert set(receivers) == set(items)
+            assert all(g != r for g, r in pairs)
+
+
+def test_cors_origin_normalization(env):
+    _, settings, _ = env
+    assert "https://example.github.io" in settings.cors_origin_list
+
+
+def test_full_gift_exchange_lifecycle(env):
+    client, settings, mailer = env
+    admin_hdr = _admin_headers(client)
+
+    # 1. Public status starts open with 0 approved
+    status = client.get("/api/public/status").json()
+    assert status["phase"] == "open"
+    assert status["approved_count"] == 0
+    assert status["event_location"] == "公能楼 A203"
+
+    # 2. Three users submit gifts (case-insensitive email normalization)
+    r1 = _submit_user(client, mailer, "Alice@Example.com", "Alice", "温暖毛线围巾", "手工编织米白色羊绒围巾，全新未拆封，预算80元")
+    assert r1.status_code == 200
+    r2 = _submit_user(client, mailer, "bob@example.com", "Bob", "手冲咖啡礼盒", "精品挂耳手冲咖啡套装配陶瓷杯，全新密封")
+    assert r2.status_code == 200
+    r3 = _submit_user(client, mailer, "carol@example.com", "Carol", "圣诞香薰蜡烛", "松木肉桂味大豆蜡香薰礼盒")
+    assert r3.status_code == 200
+
+    # Duplicate submission while pending is blocked
+    dup = client.post("/api/public/otp/send", json={"email": "alice@example.com", "purpose": "submit"})
+    assert dup.status_code == 409
+
+    # 3. Admin inspects submissions (sees detailed_description)
+    overview = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert overview["pending_count"] == 3
+    by_email = {s["email"]: s for s in overview["submissions"]}
+    assert "手工编织" in by_email["alice@example.com"]["detailed_description"]
+
+    # 4. Admin rejects Carol with reason, approves Alice and Bob
+    rej = client.post(
+        f"/api/admin/submissions/{by_email['carol@example.com']['id']}/reject",
+        headers=admin_hdr,
+        json={"reason": "请补充礼物的具体品牌和全新状态说明"},
+    )
+    assert rej.status_code == 200
+    assert rej.json()["mail_sent"] is True
+    assert any(
+        m["to"] == "carol@example.com" and "请补充礼物的具体品牌和全新状态说明" in m["text"]
+        for m in mailer.sent
+    )
+
+    for em in ("alice@example.com", "bob@example.com"):
+        app_resp = client.post(
+            f"/api/admin/submissions/{by_email[em]['id']}/approve",
+            headers=admin_hdr,
+        )
+        assert app_resp.status_code == 200
+        assert app_resp.json()["mail_sent"] is True
+
+    # Approved count should now be 2
+    assert client.get("/api/public/status").json()["approved_count"] == 2
+
+    # 5. Rejected user Carol checks status via OTP, then resubmits overwriting old record
+    q_otp = client.post("/api/public/otp/send", json={"email": "carol@example.com", "purpose": "query"})
+    assert q_otp.status_code == 200
+    q_res = client.post(
+        "/api/public/query",
+        json={"email": "carol@example.com", "otp_code": mailer.last_otp_for("carol@example.com")},
+    )
+    assert q_res.status_code == 200
+    assert q_res.json()["submission"]["status"] == "rejected"
+    assert q_res.json()["submission"]["rejection_reason"] == "请补充礼物的具体品牌和全新状态说明"
+    assert q_res.json()["match"] is None
+
+    # Wait-free cooldown bypass in test: inspect directly or adjust cooldown on settings
+    settings.otp_cooldown_seconds = 0
+    resub = _submit_user(
+        client,
+        mailer,
+        "carol@example.com",
+        "Carol-New",
+        "松木香薰礼盒",
+        "全新未拆封北欧松木香薰蜡烛礼盒，官方旗舰店购入，预算100元",
+    )
+    assert resub.status_code == 200
+    assert resub.json()["submission"]["status"] == "pending"
+    assert resub.json()["submission"]["nickname"] == "Carol-New"
+
+    # Verify overwrite (still only 3 total rows, no duplicates)
+    overview2 = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert len(overview2["submissions"]) == 3
+    carol_row = [s for s in overview2["submissions"] if s["email"] == "carol@example.com"][0]
+    assert carol_row["rejection_reason"] is None
+
+    # 6. Move deadline to the past while reveal_time stays in future -> waiting phase
+    now = utc_now().astimezone(SHANGHAI_TZ)
+    upd = client.put(
+        "/api/admin/settings",
+        headers=admin_hdr,
+        json={
+            "submission_deadline": (now - timedelta(hours=2)).isoformat(),
+            "reveal_time": (now + timedelta(hours=4)).isoformat(),
+            "event_location": "公能楼 A203",
+        },
+    )
+    assert upd.status_code == 200
+    assert client.get("/api/public/status").json()["phase"] == "waiting"
+
+    # New submission blocked after deadline
+    blocked = client.post("/api/public/otp/send", json={"email": "dave@example.com", "purpose": "submit"})
+    assert blocked.status_code == 400
+
+    # Admin CAN still approve pending Carol after deadline!
+    app_carol = client.post(f"/api/admin/submissions/{carol_row['id']}/approve", headers=admin_hdr)
+    assert app_carol.status_code == 200
+    assert client.get("/api/public/status").json()["approved_count"] == 3
+
+    # 7. Admin triggers manual matching
+    match_resp = client.post("/api/admin/match", headers=admin_hdr, json={})
+    assert match_resp.status_code == 200
+    assert match_resp.json()["matched_count"] == 3
+
+    # Before reveal_time, querying MUST NOT leak match info
+    client.post("/api/public/otp/send", json={"email": "alice@example.com", "purpose": "query"})
+    pre_reveal_q = client.post(
+        "/api/public/query",
+        json={"email": "alice@example.com", "otp_code": mailer.last_otp_for("alice@example.com")},
+    )
+    assert pre_reveal_q.status_code == 200
+    assert pre_reveal_q.json()["phase"] == "waiting"
+    assert pre_reveal_q.json()["match"] is None
+
+    # 8. Move reveal_time to the past -> revealed phase!
+    upd2 = client.put(
+        "/api/admin/settings",
+        headers=admin_hdr,
+        json={
+            "submission_deadline": (now - timedelta(hours=4)).isoformat(),
+            "reveal_time": (now - timedelta(minutes=5)).isoformat(),
+            "event_location": "公能楼 A203",
+        },
+    )
+    assert upd2.status_code == 200
+    assert client.get("/api/public/status").json()["phase"] == "revealed"
+
+    # Dispatch reveal emails (should send 3 emails, none leaking recipient/giver details)
+    notify_res = asyncio.run(dispatch_pending_reveal_emails(settings, mailer, force=False))
+    assert notify_res.sent_count == 3
+    assert notify_res.failed_count == 0
+    reveal_emails = [m for m in mailer.sent if "已揭晓" in m["subject"]]
+    assert len(reveal_emails) == 3
+    for rm in reveal_emails:
+        assert "围巾" not in rm["text"]
+        assert "咖啡" not in rm["text"]
+        assert "香薰" not in rm["text"]
+
+    # Calling notify again is idempotent (0 newly sent, 3 already notified)
+    notify_res2 = client.post("/api/admin/notify-reveal", headers=admin_hdr).json()
+    assert notify_res2["sent_count"] == 0
+    assert notify_res2["already_notified_count"] == 3
+
+    # 9. Each participant queries their reveal result via OTP
+    # Verify Plan A: give_to (nickname, email) & receive_from (nickname, email, short_description)
+    # Never exposes detailed_description!
+    givers_seen = set()
+    receivers_seen = set()
+    for em in ("alice@example.com", "bob@example.com", "carol@example.com"):
+        client.post("/api/public/otp/send", json={"email": em, "purpose": "query"})
+        qr = client.post(
+            "/api/public/query",
+            json={"email": em, "otp_code": mailer.last_otp_for(em)},
+        )
+        assert qr.status_code == 200
+        data = qr.json()
+        assert data["phase"] == "revealed"
+        assert data["match"] is not None
+        give_to = data["match"]["give_to"]
+        receive_from = data["match"]["receive_from"]
+        assert give_to["email"] != em
+        assert receive_from["email"] != em
+        assert "short_description" in receive_from
+        assert "detailed_description" not in receive_from
+        assert "short_description" not in give_to
+        receivers_seen.add(give_to["email"])
+        givers_seen.add(receive_from["email"])
+
+    assert givers_seen == {"alice@example.com", "bob@example.com", "carol@example.com"}
+    assert receivers_seen == {"alice@example.com", "bob@example.com", "carol@example.com"}
+
+    # After reveal, modifying approval status or re-matching is forbidden
+    lock_resp = client.post("/api/admin/match", headers=admin_hdr, json={})
+    assert lock_resp.status_code == 400
+
+
+def test_otp_security_and_delivery_rollback(env):
+    client, _, mailer = env
+
+    # Simulated mail delivery failure rolls back OTP cooldown so user can retry immediately
+    mailer.fail_next = True
+    failed = client.post("/api/public/otp/send", json={"email": "retry@example.com", "purpose": "submit"})
+    assert failed.status_code == 502
+
+    ok = client.post("/api/public/otp/send", json={"email": "retry@example.com", "purpose": "submit"})
+    assert ok.status_code == 200
+
+    # Wrong OTP fails and decrements attempts; valid OTP works once and cannot be reused
+    bad = client.post(
+        "/api/public/submissions",
+        json={
+            "email": "retry@example.com",
+            "otp_code": "000000" if mailer.last_otp_for("retry@example.com") != "000000" else "111111",
+            "nickname": "Tester",
+            "short_description": "礼物",
+            "detailed_description": "礼物详情",
+        },
+    )
+    assert bad.status_code == 400
+
+    good_code = mailer.last_otp_for("retry@example.com")
+    good = client.post(
+        "/api/public/submissions",
+        json={
+            "email": "retry@example.com",
+            "otp_code": good_code,
+            "nickname": "Tester",
+            "short_description": "礼物",
+            "detailed_description": "礼物详情",
+        },
+    )
+    assert good.status_code == 200
+
+
+def test_admin_auth_guards(env):
+    client, _, _ = env
+    assert client.get("/api/admin/overview").status_code == 401
+    assert client.post("/api/admin/login", json={"password": "wrong"}).status_code == 401
+    assert (
+        client.get("/api/admin/overview", headers={"Authorization": "Bearer fake.token"}).status_code
+        == 401
+    )
+
+
+def test_himalaya_mailer_command_and_post_match_invalidation(env, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    client, settings, mailer = env
+    admin_hdr = _admin_headers(client)
+
+    # Verify himalaya CLI command construction and MIME payload via subprocess mock
+    captured: dict = {}
+
+    def fake_run(cmd, input, capture_output, timeout, check):
+        captured["cmd"] = cmd
+        captured["input"] = input
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    himalaya_settings = Settings(
+        mail_backend="himalaya",
+        mail_from="santa@outlook.com",
+        mail_from_name="Santa",
+        himalaya_bin="/usr/local/bin/himalaya",
+        himalaya_account="outlook-main",
+        himalaya_config="/etc/himalaya/config.toml",
+    )
+    h_mailer = Mailer(himalaya_settings)
+    asyncio.run(h_mailer.send_otp("student@example.com", "123456", "submit"))
+    assert captured["cmd"] == [
+        "/usr/local/bin/himalaya",
+        "-c",
+        "/etc/himalaya/config.toml",
+        "message",
+        "send",
+        "-a",
+        "outlook-main",
+    ]
+    assert b"student@example.com" in captured["input"]
+    assert b"From: Santa <santa@outlook.com>" in captured["input"]
+
+    # Verify approving a new submission after unrevealed manual match clears stale match
+    _submit_user(client, mailer, "u1@example.com", "U1", "礼1", "详1")
+    _submit_user(client, mailer, "u2@example.com", "U2", "礼2", "详2")
+    _submit_user(client, mailer, "u3@example.com", "U3", "礼3", "详3")
+
+    subs = {s["email"]: s["id"] for s in client.get("/api/admin/overview", headers=admin_hdr).json()["submissions"]}
+    client.post(f"/api/admin/submissions/{subs['u1@example.com']}/approve", headers=admin_hdr)
+    client.post(f"/api/admin/submissions/{subs['u2@example.com']}/approve", headers=admin_hdr)
+
+    # Match with allow_before_deadline and allow_with_pending
+    m = client.post(
+        "/api/admin/match",
+        headers=admin_hdr,
+        json={"allow_before_deadline": True, "allow_with_pending": True},
+    )
+    assert m.status_code == 200
+    assert m.json()["matched_count"] == 2
+
+    # Approving u3 invalidates stale unrevealed match
+    app3 = client.post(f"/api/admin/submissions/{subs['u3@example.com']}/approve", headers=admin_hdr)
+    assert app3.status_code == 200
+    assert app3.json()["cleared_matching"] is True
+    ov = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert ov["matched_count"] == 0
+    assert ov["matching_generated_at"] is None
+

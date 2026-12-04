@@ -1,0 +1,27 @@
+# systemd service unit for NKISC Christmas Gift Exchange backend
+#
+# Install:
+#   sudo cp deploy/nkisc-christmas.service /etc/systemd/system/nkisc-christmas.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now nkisc-christmas
+#
+# Adjust User / WorkingDirectory / ExecStart paths to match your Ubuntu server.
+
+[Unit]
+Description=NKISC Christmas Gift Exchange FastAPI Backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/nkisc-christmas/backend
+EnvironmentFile=/opt/nkisc-christmas/backend/.env
+# Keep --workers 1 so SQLite and the background reveal email watcher run cleanly in a single process.
+ExecStart=/opt/nkisc-christmas/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
