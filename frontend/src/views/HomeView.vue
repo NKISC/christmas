@@ -32,7 +32,7 @@
 
       <!-- Approved participant counter -->
       <p class="approved-counter" v-if="status">
-        已有 <span class="approved-counter__num">{{ status.approved_count }}</span> 位伙伴的礼物通过审核
+        已有 <span class="approved-counter__num">{{ status.approved_count }}</span> 人参与活动
       </p>
       <p v-else-if="loadError" class="load-error">
         {{ loadError }}
@@ -44,7 +44,7 @@
         <template v-if="status.phase === 'open'">
           <button type="button" class="hero-cta" @click="openSubmitModal('')">
             <Gift :size="19" />
-            <span>提交我的礼物</span>
+            <span>提交礼物</span>
           </button>
           <button type="button" class="secondary-link" @click="queryModalOpen = true">
             已提交？查询审核状态
