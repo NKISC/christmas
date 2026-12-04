@@ -1,6 +1,6 @@
 <template>
   <div class="home-page">
-    <FestiveBackdrop />
+    <FestiveBackdrop :paused="submitModalOpen || queryModalOpen" />
 
     <main class="hero-stage">
       <!-- Exaggerated two-line brush calligraphy title -->

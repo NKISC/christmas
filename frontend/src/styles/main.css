@@ -74,9 +74,7 @@ a {
   align-items: center;
   justify-content: center;
   padding: clamp(14px, 3vw, 28px);
-  background: rgba(24, 2, 5, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(20, 2, 5, 0.8);
   overflow-y: auto;
 }
 
@@ -86,6 +84,7 @@ a {
   max-width: 500px;
   max-height: calc(100dvh - 28px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: linear-gradient(180deg, #fffdf9 0%, #fcf4e7 100%);
   color: var(--ink);
   border-radius: 22px;

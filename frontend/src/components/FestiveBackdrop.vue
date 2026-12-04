@@ -1,5 +1,9 @@
 <template>
-  <div class="festive-backdrop" aria-hidden="true">
+  <div
+    class="festive-backdrop"
+    :class="{ 'festive-backdrop--paused': paused }"
+    aria-hidden="true"
+  >
     <div class="crimson-glow"></div>
 
     <!-- Subtle golden stardust & warm bokeh inspired by classic Christmas greeting cards -->
@@ -8,7 +12,7 @@
         v-for="dot in sparkles"
         :key="dot.id"
         class="sparkle"
-        :class="dot.kind"
+        :class="[dot.kind, { 'dot--soft': dot.kind === 'dot' && dot.opacity < 0.56 }]"
         :style="{
           left: `${dot.x}%`,
           top: `${dot.y}%`,
@@ -40,6 +44,15 @@
 <script setup lang="ts">
 import cornerTopLeft from '../assets/corner-top-left.webp'
 import cornerBottomRight from '../assets/corner-bottom-right.webp'
+
+withDefaults(
+  defineProps<{
+    paused?: boolean
+  }>(),
+  {
+    paused: false,
+  },
+)
 
 interface SparkleDot {
   id: number
@@ -114,19 +127,33 @@ const sparkles: SparkleDot[] = [
 .sparkle {
   position: absolute;
   border-radius: 999px;
-  animation-name: twinkle;
   animation-iteration-count: infinite;
   animation-timing-function: ease-in-out;
+}
+
+.festive-backdrop--paused .sparkle {
+  animation-play-state: paused;
 }
 
 .sparkle.dot {
   background: radial-gradient(circle, #fff6d6 0%, #f7cb62 55%, transparent 100%);
   box-shadow: 0 0 8px rgba(255, 224, 130, 0.65);
+  animation-name: twinkle-dot;
+}
+
+.sparkle.dot.dot--soft {
+  animation-name: twinkle-dot-soft;
 }
 
 .sparkle.bokeh {
-  background: radial-gradient(circle, rgba(255, 232, 168, 0.9) 0%, rgba(244, 198, 87, 0.2) 55%, transparent 75%);
-  filter: blur(2px);
+  background: radial-gradient(
+    circle,
+    rgba(255, 232, 168, 0.72) 0%,
+    rgba(244, 198, 87, 0.24) 42%,
+    rgba(244, 198, 87, 0.06) 68%,
+    transparent 100%
+  );
+  animation-name: twinkle-bokeh;
 }
 
 .sparkle.star {
@@ -134,17 +161,54 @@ const sparkles: SparkleDot[] = [
   box-shadow:
     0 0 12px 3px rgba(255, 224, 130, 0.8),
     0 0 24px 6px rgba(244, 198, 87, 0.35);
+  animation-name: twinkle-star;
 }
 
-@keyframes twinkle {
+@keyframes twinkle-dot {
   0%,
   100% {
     transform: scale(0.82);
-    filter: brightness(0.85);
+    opacity: 0.45;
   }
   50% {
     transform: scale(1.22);
-    filter: brightness(1.25);
+    opacity: 0.85;
+  }
+}
+
+@keyframes twinkle-dot-soft {
+  0%,
+  100% {
+    transform: scale(0.82);
+    opacity: 0.32;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.65;
+  }
+}
+
+@keyframes twinkle-bokeh {
+  0%,
+  100% {
+    transform: scale(0.85);
+    opacity: 0.09;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.18;
+  }
+}
+
+@keyframes twinkle-star {
+  0%,
+  100% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 0.95;
   }
 }
 
