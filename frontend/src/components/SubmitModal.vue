@@ -22,6 +22,10 @@
           <div class="summary-strip">
             <div><span>昵称</span><strong>{{ submittedSummary?.nickname }}</strong></div>
             <div><span>礼物简述</span><strong>{{ submittedSummary?.short_description }}</strong></div>
+            <div v-if="(submittedSummary?.image_count || 0) > 0">
+              <span>审核附图</span>
+              <strong>{{ submittedSummary?.image_count }} 张</strong>
+            </div>
           </div>
           <button type="button" class="btn-primary" @click="handleDone">完成</button>
         </div>
@@ -85,6 +89,52 @@
               :disabled="submitting"
               required
             />
+
+            <div class="image-upload-section">
+              <div class="image-upload-header">
+                <span>补充图片（可选，仅审核可见）</span>
+                <span class="form-hint">{{ selectedImages.length }} / {{ MAX_IMAGES }} 张 · 单张 ≤ 10MB</span>
+              </div>
+
+              <div class="image-grid">
+                <div
+                  v-for="(item, index) in selectedImages"
+                  :key="item.id"
+                  class="image-tile"
+                >
+                  <img :src="item.previewUrl" :alt="item.file.name" class="image-tile__img" />
+                  <span class="image-tile__size">{{ formatFileSize(item.file.size) }}</span>
+                  <button
+                    type="button"
+                    class="image-tile__remove"
+                    aria-label="移除图片"
+                    :disabled="submitting"
+                    @click="removeImage(index)"
+                  >
+                    <X :size="13" />
+                  </button>
+                </div>
+
+                <label
+                  v-if="selectedImages.length < MAX_IMAGES"
+                  class="image-add-tile"
+                  :class="{ 'image-add-tile--disabled': submitting }"
+                >
+                  <input
+                    ref="fileInputRef"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    multiple
+                    class="sr-only"
+                    :disabled="submitting"
+                    @change="handleFilesSelected"
+                  />
+                  <ImagePlus :size="20" />
+                  <span>上传图片</span>
+                </label>
+              </div>
+              <p class="image-upload-tip">支持 JPG、PNG、WebP、GIF，单张不超过 10MB。</p>
+            </div>
           </div>
 
           <button type="submit" class="btn-primary" :disabled="submitting || !canSubmit">
@@ -97,10 +147,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { CheckCircle2, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { CheckCircle2, ImagePlus, X } from 'lucide-vue-next'
 import { api, ApiError, type SubmissionSummary } from '../api/client'
 import OtpEmailField from './OtpEmailField.vue'
+
+const MAX_IMAGES = 5
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+
+interface SelectedImageItem {
+  id: string
+  file: File
+  previewUrl: string
+}
 
 const props = defineProps<{
   open: boolean
@@ -117,11 +177,20 @@ const otpCode = ref('')
 const nickname = ref('')
 const shortDescription = ref('')
 const detailedDescription = ref('')
+const selectedImages = ref<SelectedImageItem[]>([])
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const submitting = ref(false)
 const errorMsg = ref('')
 const successMessage = ref('')
 const submittedSummary = ref<SubmissionSummary | null>(null)
+
+function clearSelectedImages() {
+  for (const item of selectedImages.value) {
+    URL.revokeObjectURL(item.previewUrl)
+  }
+  selectedImages.value = []
+}
 
 watch(
   () => props.open,
@@ -137,6 +206,64 @@ watch(
     }
   },
 )
+
+onBeforeUnmount(() => {
+  clearSelectedImages()
+})
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))}KB`
+}
+
+function handleFilesSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) return
+
+  errorMsg.value = ''
+  const errors: string[] = []
+  let remaining = MAX_IMAGES - selectedImages.value.length
+
+  for (const file of files) {
+    if (remaining <= 0) {
+      errors.push(`最多只能上传 ${MAX_IMAGES} 张图片，超出部分未添加。`)
+      break
+    }
+    if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+      errors.push(`「${file.name}」格式不支持（仅支持 JPG、PNG、WebP、GIF）。`)
+      continue
+    }
+    if (file.size === 0) {
+      errors.push(`「${file.name}」文件为空，已跳过。`)
+      continue
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      errors.push(`「${file.name}」超过 10MB 大小限制，已跳过。`)
+      continue
+    }
+    selectedImages.value.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    })
+    remaining -= 1
+  }
+
+  if (errors.length > 0) {
+    errorMsg.value = errors[0]
+  }
+}
+
+function removeImage(index: number) {
+  const [removed] = selectedImages.value.splice(index, 1)
+  if (removed) {
+    URL.revokeObjectURL(removed.previewUrl)
+  }
+}
 
 const canSubmit = computed(() => {
   return (
@@ -163,9 +290,11 @@ async function handleSubmit() {
       nickname: nickname.value.trim(),
       short_description: shortDescription.value.trim(),
       detailed_description: detailedDescription.value.trim(),
+      images: selectedImages.value.map((item) => item.file),
     })
     successMessage.value = res.message
     submittedSummary.value = res.submission
+    clearSelectedImages()
     emit('submitted')
   } catch (err) {
     errorMsg.value = err instanceof ApiError ? err.message : '提交失败，请稍后重试。'
@@ -179,6 +308,7 @@ function handleDone() {
   shortDescription.value = ''
   detailedDescription.value = ''
   otpCode.value = ''
+  clearSelectedImages()
   emit('close')
 }
 </script>
@@ -241,5 +371,111 @@ function handleDone() {
   color: #46171b;
   text-align: right;
   word-break: break-word;
+}
+
+.image-upload-section {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: #fff9f0;
+  border: 1px dashed rgba(176, 118, 42, 0.36);
+}
+
+.image-upload-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #5f2428;
+}
+
+.image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 9px;
+}
+
+.image-tile {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(135, 44, 50, 0.18);
+  background: #f5ebe0;
+}
+
+.image-tile__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.image-tile__size {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(34, 6, 10, 0.72);
+  color: #fff8ee;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.image-tile__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 21px;
+  height: 21px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(34, 6, 10, 0.74);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.image-tile__remove:hover:not(:disabled) {
+  background: #a61420;
+}
+
+.image-add-tile {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  border: 1px dashed rgba(152, 16, 26, 0.32);
+  background: #ffffff;
+  color: #8c0f19;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.image-add-tile:hover:not(.image-add-tile--disabled) {
+  background: #fff3e6;
+  border-color: #a91520;
+}
+
+.image-add-tile--disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.image-upload-tip {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: #8f6b6d;
 }
 </style>

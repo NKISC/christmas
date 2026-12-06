@@ -151,6 +151,28 @@
                 <div class="desc-box desc-box--detail">
                   <span class="desc-label">详细礼物描述（仅管理员审核可见）</span>
                   <p>{{ item.detailed_description }}</p>
+
+                  <div v-if="item.images.length > 0" class="admin-img-section">
+                    <span class="admin-img-caption">审核附图（{{ item.images.length }} 张，点击查看大图）</span>
+                    <div class="admin-img-grid">
+                      <button
+                        v-for="(img, idx) in item.images"
+                        :key="img.id"
+                        type="button"
+                        class="admin-img-thumb"
+                        :title="`${img.original_name} (${formatFileSize(img.size_bytes)})`"
+                        @click="openLightbox(item.images, idx)"
+                      >
+                        <img
+                          v-if="imageBlobUrls[img.id]"
+                          :src="imageBlobUrls[img.id]"
+                          :alt="img.original_name"
+                        />
+                        <span v-else-if="imageErrors[img.id]" class="admin-img-fallback">加载失败</span>
+                        <span v-else class="admin-img-fallback">加载中...</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -358,16 +380,68 @@
         </section>
       </div>
     </div>
+
+    <!-- Full-screen Lightbox for inspecting submission review images -->
+    <Transition name="fade-modal">
+      <div
+        v-if="lightboxImages.length > 0 && activeLightboxImage"
+        class="lightbox-backdrop"
+        @click.self="closeLightbox"
+      >
+        <button type="button" class="lightbox-close" aria-label="关闭大图" @click="closeLightbox">
+          <X :size="22" />
+        </button>
+
+        <button
+          v-if="lightboxImages.length > 1"
+          type="button"
+          class="lightbox-nav lightbox-nav--prev"
+          aria-label="上一张"
+          @click="stepLightbox(-1)"
+        >
+          <ChevronLeft :size="26" />
+        </button>
+
+        <div class="lightbox-stage">
+          <img
+            v-if="imageBlobUrls[activeLightboxImage.id]"
+            :src="imageBlobUrls[activeLightboxImage.id]"
+            :alt="activeLightboxImage.original_name"
+            class="lightbox-img"
+          />
+          <div v-else class="lightbox-loading">图片加载中...</div>
+          <div class="lightbox-meta">
+            <span>{{ activeLightboxImage.original_name }}</span>
+            <span>·</span>
+            <span>{{ formatFileSize(activeLightboxImage.size_bytes) }}</span>
+            <span v-if="lightboxImages.length > 1">
+              ({{ lightboxIndex + 1 }} / {{ lightboxImages.length }})
+            </span>
+          </div>
+        </div>
+
+        <button
+          v-if="lightboxImages.length > 1"
+          type="button"
+          class="lightbox-nav lightbox-nav--next"
+          aria-label="下一张"
+          @click="stepLightbox(1)"
+        >
+          <ChevronRight :size="26" />
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { RefreshCw } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ChevronLeft, ChevronRight, RefreshCw, X } from 'lucide-vue-next'
 import {
   api,
   ApiError,
   type AdminOverview,
+  type AdminSubmissionImage,
   type EventPhase,
   type SubmissionStatus,
 } from '../api/client'
@@ -406,6 +480,99 @@ const deadlineInput = ref('')
 const revealInput = ref('')
 const locationInput = ref('')
 const savingSettings = ref(false)
+
+const imageBlobUrls = reactive<Record<number, string>>({})
+const imageErrors = reactive<Record<number, boolean>>({})
+const loadingImageIds = new Set<number>()
+
+const lightboxImages = ref<AdminSubmissionImage[]>([])
+const lightboxIndex = ref(0)
+
+const activeLightboxImage = computed(() => lightboxImages.value[lightboxIndex.value] || null)
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+function revokeAllImageUrls() {
+  for (const key of Object.keys(imageBlobUrls)) {
+    const id = Number(key)
+    URL.revokeObjectURL(imageBlobUrls[id])
+    delete imageBlobUrls[id]
+  }
+  for (const key of Object.keys(imageErrors)) {
+    delete imageErrors[Number(key)]
+  }
+  loadingImageIds.clear()
+}
+
+async function prefetchSubmissionImages(data: AdminOverview) {
+  const validIds = new Set<number>()
+  for (const sub of data.submissions) {
+    for (const img of sub.images) {
+      validIds.add(img.id)
+    }
+  }
+
+  // Revoke any cached blob URLs for images that were deleted/overwritten
+  for (const key of Object.keys(imageBlobUrls)) {
+    const id = Number(key)
+    if (!validIds.has(id)) {
+      URL.revokeObjectURL(imageBlobUrls[id])
+      delete imageBlobUrls[id]
+      delete imageErrors[id]
+    }
+  }
+
+  const currentToken = token.value
+  if (!currentToken) return
+
+  await Promise.all(
+    Array.from(validIds).map(async (imageId) => {
+      if (imageBlobUrls[imageId] || loadingImageIds.has(imageId)) return
+      loadingImageIds.add(imageId)
+      try {
+        const url = await api.adminFetchImageBlobUrl(currentToken, imageId)
+        if (token.value === currentToken) {
+          imageBlobUrls[imageId] = url
+          delete imageErrors[imageId]
+        } else {
+          URL.revokeObjectURL(url)
+        }
+      } catch {
+        imageErrors[imageId] = true
+      } finally {
+        loadingImageIds.delete(imageId)
+      }
+    }),
+  )
+}
+
+function openLightbox(images: AdminSubmissionImage[], index: number) {
+  lightboxImages.value = images
+  lightboxIndex.value = index
+}
+
+function closeLightbox() {
+  lightboxImages.value = []
+  lightboxIndex.value = 0
+}
+
+function stepLightbox(delta: number) {
+  const len = lightboxImages.value.length
+  if (len <= 1) return
+  lightboxIndex.value = (lightboxIndex.value + delta + len) % len
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (lightboxImages.value.length === 0) return
+  if (event.key === 'Escape') closeLightbox()
+  else if (event.key === 'ArrowLeft') stepLightbox(-1)
+  else if (event.key === 'ArrowRight') stepLightbox(1)
+}
 
 const statusFilters: { value: 'all' | SubmissionStatus; label: string }[] = [
   { value: 'pending', label: '待审核' },
@@ -451,6 +618,8 @@ function statusCn(status: SubmissionStatus): string {
 }
 
 function logout() {
+  closeLightbox()
+  revokeAllImageUrls()
   token.value = ''
   overview.value = null
   window.sessionStorage.removeItem(STORAGE_KEY)
@@ -481,6 +650,7 @@ async function loadOverview() {
     deadlineInput.value = isoToShanghaiLocalInput(data.submission_deadline)
     revealInput.value = isoToShanghaiLocalInput(data.reveal_time)
     locationInput.value = data.event_location
+    void prefetchSubmissionImages(data)
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       logout()
@@ -589,9 +759,15 @@ async function handleSaveSettings() {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', handleKeydown)
   if (token.value) {
     loadOverview()
   }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  revokeAllImageUrls()
 })
 </script>
 
@@ -1120,9 +1296,144 @@ onMounted(() => {
   max-width: 480px;
 }
 
+.admin-img-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(135, 44, 50, 0.14);
+}
+
+.admin-img-caption {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8c6163;
+  margin-bottom: 8px;
+}
+
+.admin-img-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+}
+
+.admin-img-thumb {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid rgba(135, 44, 50, 0.18);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f5ece2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.admin-img-thumb:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(60, 12, 16, 0.18);
+}
+
+.admin-img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.admin-img-fallback {
+  font-size: 11px;
+  color: #8c6466;
+}
+
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(16, 3, 5, 0.88);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 56px;
+}
+
+.lightbox-stage {
+  max-width: min(92vw, 1000px);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.lightbox-img {
+  max-width: 100%;
+  max-height: calc(88dvh - 44px);
+  border-radius: 12px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+  object-fit: contain;
+}
+
+.lightbox-loading {
+  color: #fff3dc;
+  font-size: 15px;
+  padding: 40px;
+}
+
+.lightbox-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(255, 244, 224, 0.86);
+  font-size: 13px;
+}
+
+.lightbox-close,
+.lightbox-nav {
+  position: fixed;
+  border: 1px solid rgba(255, 236, 204, 0.28);
+  background: rgba(28, 6, 9, 0.72);
+  color: #fff8ee;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lightbox-close {
+  top: 18px;
+  right: 18px;
+  width: 42px;
+  height: 42px;
+}
+
+.lightbox-nav {
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+}
+
+.lightbox-nav--prev {
+  left: 16px;
+}
+
+.lightbox-nav--next {
+  right: 16px;
+}
+
+.lightbox-close:hover,
+.lightbox-nav:hover {
+  background: rgba(156, 17, 27, 0.85);
+}
+
 @media (max-width: 720px) {
   .sub-desc-grid {
     grid-template-columns: 1fr;
+  }
+  .lightbox-backdrop {
+    padding: 18px 14px;
   }
 }
 </style>

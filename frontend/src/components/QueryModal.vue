@@ -122,6 +122,10 @@
             <div><span>昵称</span><strong>{{ result.submission.nickname }}</strong></div>
             <div><span>邮箱</span><strong>{{ result.submission.email }}</strong></div>
             <div><span>礼物简述</span><strong>{{ result.submission.short_description }}</strong></div>
+            <div v-if="result.submission.image_count > 0">
+              <span>审核附图</span>
+              <strong>{{ result.submission.image_count }} 张</strong>
+            </div>
           </div>
 
           <div

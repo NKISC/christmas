@@ -63,6 +63,7 @@ class SubmissionPublicSummary(BaseModel):
     short_description: str
     status: Literal["pending", "approved", "rejected"]
     rejection_reason: str | None = None
+    image_count: int = 0
     updated_at: str
 
 
@@ -116,6 +117,14 @@ class AdminLoginResponse(BaseModel):
     expires_in_seconds: int
 
 
+class AdminSubmissionImageItem(BaseModel):
+    id: int
+    original_name: str
+    content_type: str
+    size_bytes: int
+    created_at: str
+
+
 class AdminSubmissionItem(BaseModel):
     id: int
     email: str
@@ -127,6 +136,7 @@ class AdminSubmissionItem(BaseModel):
     reviewed_at: str | None = None
     created_at: str
     updated_at: str
+    images: list[AdminSubmissionImageItem] = Field(default_factory=list)
 
 
 class AdminRejectRequest(BaseModel):

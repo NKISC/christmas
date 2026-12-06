@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hmac
+from collections import defaultdict
 from datetime import timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import FileResponse
 
 from ..config import parse_iso_datetime, utc_now, utc_now_iso
 from ..database import compute_event_state, get_db, set_runtime_setting
@@ -18,6 +20,7 @@ from ..models import (
     AdminOverviewResponse,
     AdminRejectRequest,
     AdminSettingsUpdateRequest,
+    AdminSubmissionImageItem,
     AdminSubmissionItem,
 )
 from ..scheduler import dispatch_pending_reveal_emails
@@ -27,6 +30,7 @@ from ..security import (
     create_admin_token,
     verify_admin_token,
 )
+from ..storage import resolve_stored_file
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -52,7 +56,10 @@ def require_admin(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
-def _row_to_admin_submission(row) -> AdminSubmissionItem:
+def _row_to_admin_submission(
+    row,
+    images: list[AdminSubmissionImageItem] | None = None,
+) -> AdminSubmissionItem:
     return AdminSubmissionItem(
         id=row["id"],
         email=row["email"],
@@ -64,7 +71,52 @@ def _row_to_admin_submission(row) -> AdminSubmissionItem:
         reviewed_at=row["reviewed_at"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        images=images or [],
     )
+
+
+def _fetch_submission_images_map(conn) -> dict[int, list[AdminSubmissionImageItem]]:
+    rows = conn.execute(
+        """
+        SELECT id, submission_id, original_name, content_type, size_bytes, created_at
+        FROM submission_images
+        ORDER BY id ASC
+        """
+    ).fetchall()
+    grouped: dict[int, list[AdminSubmissionImageItem]] = defaultdict(list)
+    for r in rows:
+        grouped[int(r["submission_id"])].append(
+            AdminSubmissionImageItem(
+                id=r["id"],
+                original_name=r["original_name"],
+                content_type=r["content_type"],
+                size_bytes=r["size_bytes"],
+                created_at=r["created_at"],
+            )
+        )
+    return grouped
+
+
+def _fetch_images_for_submission(conn, submission_id: int) -> list[AdminSubmissionImageItem]:
+    rows = conn.execute(
+        """
+        SELECT id, original_name, content_type, size_bytes, created_at
+        FROM submission_images
+        WHERE submission_id = ?
+        ORDER BY id ASC
+        """,
+        (submission_id,),
+    ).fetchall()
+    return [
+        AdminSubmissionImageItem(
+            id=r["id"],
+            original_name=r["original_name"],
+            content_type=r["content_type"],
+            size_bytes=r["size_bytes"],
+            created_at=r["created_at"],
+        )
+        for r in rows
+    ]
 
 
 @router.post("/login", response_model=AdminLoginResponse)
@@ -105,6 +157,8 @@ def admin_overview(
             """
         ).fetchall()
 
+        images_map = _fetch_submission_images_map(conn)
+
         assign_rows = conn.execute(
             """
             SELECT
@@ -136,8 +190,40 @@ def admin_overview(
         matched_count=state.matched_count,
         notified_count=state.notified_count,
         server_time=state.server_time,
-        submissions=[_row_to_admin_submission(r) for r in sub_rows],
+        submissions=[
+            _row_to_admin_submission(r, images=images_map.get(int(r["id"]), []))
+            for r in sub_rows
+        ],
         assignments=[AdminAssignmentItem(**dict(r)) for r in assign_rows],
+    )
+
+
+@router.get("/images/{image_id}")
+def get_admin_submission_image(
+    image_id: int,
+    request: Request,
+    _admin: dict = Depends(require_admin),
+) -> FileResponse:
+    settings = request.app.state.settings
+    with get_db(settings.database_path) as conn:
+        row = conn.execute(
+            "SELECT storage_name, content_type FROM submission_images WHERE id = ?",
+            (image_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="找不到该图片。")
+
+    file_path = resolve_stored_file(settings.upload_dir, row["storage_name"])
+    if file_path is None:
+        raise HTTPException(status_code=404, detail="图片文件不存在或已被清理。")
+
+    return FileResponse(
+        path=file_path,
+        media_type=row["content_type"],
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=300",
+        },
     )
 
 
@@ -189,6 +275,7 @@ async def approve_submission(
             "SELECT * FROM submissions WHERE id = ?",
             (submission_id,),
         ).fetchone()
+        updated_images = _fetch_images_for_submission(conn, submission_id)
         reveal_time = state.reveal_time
         event_location = state.event_location
 
@@ -208,7 +295,7 @@ async def approve_submission(
 
     return {
         "message": "已通过审核" + ("（原未揭晓配对已清空，请审核完毕后重新配对）" if cleared_matching else ""),
-        "submission": _row_to_admin_submission(updated),
+        "submission": _row_to_admin_submission(updated, images=updated_images),
         "mail_sent": mail_sent,
         "mail_error": mail_error,
         "cleared_matching": cleared_matching,
@@ -263,6 +350,7 @@ async def reject_submission(
             "SELECT * FROM submissions WHERE id = ?",
             (submission_id,),
         ).fetchone()
+        updated_images = _fetch_images_for_submission(conn, submission_id)
         deadline = state.submission_deadline
 
     mail_sent = True
@@ -280,7 +368,7 @@ async def reject_submission(
 
     return {
         "message": "已拒绝并记录原因" + ("（原未揭晓配对已清空，请重新配对）" if cleared_matching else ""),
-        "submission": _row_to_admin_submission(updated),
+        "submission": _row_to_admin_submission(updated, images=updated_images),
         "mail_sent": mail_sent,
         "mail_error": mail_error,
         "cleared_matching": cleared_matching,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import ValidationError
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ..config import utc_now_iso
 from ..database import compute_event_state, get_db
@@ -24,6 +26,13 @@ from ..security import (
     create_otp,
     verify_and_consume_otp,
 )
+from ..storage import (
+    ImageValidationError,
+    ValidatedImage,
+    delete_stored_files,
+    read_and_validate_images,
+    save_validated_images,
+)
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -35,13 +44,14 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _row_to_summary(row) -> SubmissionPublicSummary:
+def _row_to_summary(row, image_count: int = 0) -> SubmissionPublicSummary:
     return SubmissionPublicSummary(
         email=row["email"],
         nickname=row["nickname"],
         short_description=row["short_description"],
         status=row["status"],
         rejection_reason=row["rejection_reason"],
+        image_count=image_count,
         updated_at=row["updated_at"],
     )
 
@@ -134,94 +144,192 @@ async def send_otp(payload: OtpSendRequest, request: Request) -> OtpSendResponse
     )
 
 
+async def _parse_submission_request(
+    request: Request,
+    max_count: int,
+    max_size_bytes: int,
+) -> tuple[SubmissionCreateRequest, list[ValidatedImage]]:
+    content_type = request.headers.get("content-type", "").lower()
+    images: list[ValidatedImage] = []
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_fields = {
+            "email": str(form.get("email") or ""),
+            "otp_code": str(form.get("otp_code") or ""),
+            "nickname": str(form.get("nickname") or ""),
+            "short_description": str(form.get("short_description") or ""),
+            "detailed_description": str(form.get("detailed_description") or ""),
+        }
+        try:
+            payload = SubmissionCreateRequest.model_validate(raw_fields)
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg", "表单信息格式不正确。")
+            raise HTTPException(status_code=422, detail=first_msg) from exc
+
+        uploads = [
+            item
+            for item in form.getlist("images")
+            if isinstance(item, StarletteUploadFile)
+        ]
+        try:
+            images = await read_and_validate_images(
+                uploads,
+                max_count=max_count,
+                max_size_bytes=max_size_bytes,
+            )
+        except ImageValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return payload, images
+
+    try:
+        raw_json = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求体格式无效。") from exc
+
+    try:
+        payload = SubmissionCreateRequest.model_validate(raw_json)
+    except ValidationError as exc:
+        first_msg = exc.errors()[0].get("msg", "表单信息格式不正确。")
+        raise HTTPException(status_code=422, detail=first_msg) from exc
+    return payload, images
+
+
 @router.post("/submissions", response_model=SubmissionCreateResponse)
-def submit_gift(
-    payload: SubmissionCreateRequest,
+async def submit_gift(
     request: Request,
 ) -> SubmissionCreateResponse:
     settings = request.app.state.settings
+    payload, validated_images = await _parse_submission_request(
+        request,
+        max_count=settings.max_images_per_submission,
+        max_size_bytes=settings.max_image_size_bytes,
+    )
     email = str(payload.email)
     now_iso = utc_now_iso()
+    saved_files: list[tuple[str, ValidatedImage]] = []
+    old_storage_names: list[str] = []
 
-    with get_db(settings.database_path) as conn:
-        state = compute_event_state(conn)
-        if state.phase != "open":
-            raise HTTPException(
-                status_code=400,
-                detail="报名已截止，当前无法提交表单。",
-            )
-
-        existing = conn.execute(
-            "SELECT id, status FROM submissions WHERE email = ?",
-            (email,),
-        ).fetchone()
-        if existing is not None and existing["status"] in ("pending", "approved"):
-            msg = (
-                "该邮箱已提交表单并正在审核中，请等待审核结果。"
-                if existing["status"] == "pending"
-                else "该邮箱的礼物已通过审核，不可重复提交。"
-            )
-            raise HTTPException(status_code=409, detail=msg)
-
-        try:
-            verify_and_consume_otp(conn, settings, email, "submit", payload.otp_code)
-        except SecurityError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-
-        if existing is not None and existing["status"] == "rejected":
-            # Overwrite previously rejected submission as requested.
-            conn.execute(
-                """
-                UPDATE submissions
-                SET nickname = ?,
-                    short_description = ?,
-                    detailed_description = ?,
-                    status = 'pending',
-                    rejection_reason = NULL,
-                    reviewed_at = NULL,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    payload.nickname,
-                    payload.short_description,
-                    payload.detailed_description,
-                    now_iso,
-                    existing["id"],
-                ),
-            )
-            message = "已覆盖原记录并重新提交，请耐心等待管理员审核，结果将发送至您的邮箱。"
-        else:
-            conn.execute(
-                """
-                INSERT INTO submissions (
-                    email, nickname, short_description, detailed_description,
-                    status, created_at, updated_at
+    try:
+        with get_db(settings.database_path) as conn:
+            state = compute_event_state(conn)
+            if state.phase != "open":
+                raise HTTPException(
+                    status_code=400,
+                    detail="报名已截止，当前无法提交表单。",
                 )
-                VALUES (?, ?, ?, ?, 'pending', ?, ?)
-                """,
-                (
-                    email,
-                    payload.nickname,
-                    payload.short_description,
-                    payload.detailed_description,
-                    now_iso,
-                    now_iso,
-                ),
-            )
-            message = "礼物表单已提交成功！审核结果将通过邮件通知您。"
 
-        saved = conn.execute(
-            """
-            SELECT email, nickname, short_description, status, rejection_reason, updated_at
-            FROM submissions WHERE email = ?
-            """,
-            (email,),
-        ).fetchone()
+            existing = conn.execute(
+                "SELECT id, status FROM submissions WHERE email = ?",
+                (email,),
+            ).fetchone()
+            if existing is not None and existing["status"] in ("pending", "approved"):
+                msg = (
+                    "该邮箱已提交表单并正在审核中，请等待审核结果。"
+                    if existing["status"] == "pending"
+                    else "该邮箱的礼物已通过审核，不可重复提交。"
+                )
+                raise HTTPException(status_code=409, detail=msg)
+
+            try:
+                verify_and_consume_otp(conn, settings, email, "submit", payload.otp_code)
+            except SecurityError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+            saved_files = save_validated_images(settings.upload_dir, validated_images)
+
+            if existing is not None and existing["status"] == "rejected":
+                submission_id = int(existing["id"])
+                old_rows = conn.execute(
+                    "SELECT storage_name FROM submission_images WHERE submission_id = ?",
+                    (submission_id,),
+                ).fetchall()
+                old_storage_names = [r["storage_name"] for r in old_rows]
+                conn.execute(
+                    "DELETE FROM submission_images WHERE submission_id = ?",
+                    (submission_id,),
+                )
+                # Overwrite previously rejected submission as requested.
+                conn.execute(
+                    """
+                    UPDATE submissions
+                    SET nickname = ?,
+                        short_description = ?,
+                        detailed_description = ?,
+                        status = 'pending',
+                        rejection_reason = NULL,
+                        reviewed_at = NULL,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        payload.nickname,
+                        payload.short_description,
+                        payload.detailed_description,
+                        now_iso,
+                        submission_id,
+                    ),
+                )
+                message = "已覆盖原记录并重新提交，请耐心等待管理员审核，结果将发送至您的邮箱。"
+            else:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO submissions (
+                        email, nickname, short_description, detailed_description,
+                        status, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, 'pending', ?, ?)
+                    """,
+                    (
+                        email,
+                        payload.nickname,
+                        payload.short_description,
+                        payload.detailed_description,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                submission_id = int(cursor.lastrowid)
+                message = "礼物表单已提交成功！审核结果将通过邮件通知您。"
+
+            for storage_name, img in saved_files:
+                conn.execute(
+                    """
+                    INSERT INTO submission_images (
+                        submission_id, storage_name, original_name,
+                        content_type, size_bytes, created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        submission_id,
+                        storage_name,
+                        img.original_name,
+                        img.content_type,
+                        img.size_bytes,
+                        now_iso,
+                    ),
+                )
+
+            saved = conn.execute(
+                """
+                SELECT email, nickname, short_description, status, rejection_reason, updated_at
+                FROM submissions WHERE id = ?
+                """,
+                (submission_id,),
+            ).fetchone()
+            image_count = len(saved_files)
+    except Exception:
+        if saved_files:
+            delete_stored_files(settings.upload_dir, [name for name, _ in saved_files])
+        raise
+
+    if old_storage_names:
+        delete_stored_files(settings.upload_dir, old_storage_names)
 
     return SubmissionCreateResponse(
         message=message,
-        submission=_row_to_summary(saved),
+        submission=_row_to_summary(saved, image_count=image_count),
     )
 
 
@@ -253,6 +361,12 @@ def query_status_or_reveal(
             verify_and_consume_otp(conn, settings, email, "query", payload.otp_code)
         except SecurityError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+        img_count_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM submission_images WHERE submission_id = ?",
+            (sub["id"],),
+        ).fetchone()
+        image_count = int(img_count_row["cnt"] if img_count_row else 0)
 
         match_info: RevealMatchInfo | None = None
         if state.phase == "revealed" and sub["status"] == "approved":
@@ -292,6 +406,6 @@ def query_status_or_reveal(
         phase=state.phase,
         reveal_time=state.reveal_time,
         event_location=state.event_location,
-        submission=_row_to_summary(sub),
+        submission=_row_to_summary(sub, image_count=image_count),
         match=match_info,
     )

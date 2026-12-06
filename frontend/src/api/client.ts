@@ -18,6 +18,7 @@ export interface SubmissionSummary {
   short_description: string
   status: SubmissionStatus
   rejection_reason: string | null
+  image_count: number
   updated_at: string
 }
 
@@ -41,6 +42,14 @@ export interface QueryResult {
   match: RevealMatch | null
 }
 
+export interface AdminSubmissionImage {
+  id: number
+  original_name: string
+  content_type: string
+  size_bytes: number
+  created_at: string
+}
+
 export interface AdminSubmission {
   id: number
   email: string
@@ -52,6 +61,7 @@ export interface AdminSubmission {
   reviewed_at: string | null
   created_at: string
   updated_at: string
+  images: AdminSubmissionImage[]
 }
 
 export interface AdminAssignment {
@@ -113,8 +123,9 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'https://christmas.ememem
 )
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const isFormData = options.body instanceof FormData
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...((options.headers as Record<string, string>) || {}),
   }
 
@@ -172,10 +183,20 @@ export const api = {
     nickname: string
     short_description: string
     detailed_description: string
+    images?: File[]
   }): Promise<{ message: string; submission: SubmissionSummary }> {
+    const form = new FormData()
+    form.append('email', payload.email)
+    form.append('otp_code', payload.otp_code)
+    form.append('nickname', payload.nickname)
+    form.append('short_description', payload.short_description)
+    form.append('detailed_description', payload.detailed_description)
+    for (const file of payload.images || []) {
+      form.append('images', file)
+    }
     return request('/api/public/submissions', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: form,
     })
   },
 
@@ -197,6 +218,22 @@ export const api = {
     return request('/api/admin/overview', {
       headers: { Authorization: `Bearer ${token}` },
     })
+  },
+
+  async adminFetchImageBlobUrl(token: string, imageId: number): Promise<string> {
+    let res: Response
+    try {
+      res = await fetch(`${API_BASE}/api/admin/images/${imageId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+    } catch {
+      throw new ApiError('无法加载图片，请检查网络连接。', 0)
+    }
+    if (!res.ok) {
+      throw new ApiError('图片加载失败。', res.status)
+    }
+    const blob = await res.blob()
+    return URL.createObjectURL(blob)
   },
 
   adminApprove(token: string, id: number): Promise<AdminReviewActionResult> {

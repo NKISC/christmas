@@ -54,6 +54,7 @@ def env(tmp_path):
         secret_key="unit-test-secret-key",
         admin_password="super-secret-password",
         database_path=str(tmp_path / "test.db"),
+        upload_dir=str(tmp_path / "uploads"),
         frontend_url="https://example.github.io/nkisc-christmas/",
         cors_origins="https://example.github.io/nkisc-christmas/",
         default_submission_deadline=(now + timedelta(days=2)).isoformat(),
@@ -419,4 +420,153 @@ def test_himalaya_mailer_command_and_post_match_invalidation(env, monkeypatch):
     ov = client.get("/api/admin/overview", headers=admin_hdr).json()
     assert ov["matched_count"] == 0
     assert ov["matching_generated_at"] is None
+
+
+def test_submission_image_upload_validation_admin_view_and_cleanup(env):
+    from pathlib import Path
+
+    client, settings, mailer = env
+    settings.otp_cooldown_seconds = 0
+    admin_hdr = _admin_headers(client)
+    upload_dir = Path(settings.upload_dir)
+
+    tiny_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    tiny_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+    tiny_webp = b"RIFF\x18\x00\x00\x00WEBP" + b"\x00" * 16
+
+    def get_submit_otp(email: str) -> str:
+        r = client.post("/api/public/otp/send", json={"email": email, "purpose": "submit"})
+        assert r.status_code == 200, r.text
+        return mailer.last_otp_for(email.lower())
+
+    # 1. Rejects > 5 images
+    code = get_submit_otp("imglimit@example.com")
+    six_files = [("images", (f"p{i}.png", tiny_png, "image/png")) for i in range(6)]
+    r_too_many = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": code,
+            "nickname": "Limit",
+            "short_description": "简短",
+            "detailed_description": "详细",
+        },
+        files=six_files,
+    )
+    assert r_too_many.status_code == 400
+    assert "5" in r_too_many.json()["detail"]
+
+    # 2. Rejects > 10MB image
+    oversized = b"\x89PNG\r\n\x1a\n" + b"a" * (10 * 1024 * 1024)
+    r_big = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": code,
+            "nickname": "Limit",
+            "short_description": "简短",
+            "detailed_description": "详细",
+        },
+        files=[("images", ("huge.png", oversized, "image/png"))],
+    )
+    assert r_big.status_code == 400
+    assert "10 MB" in r_big.json()["detail"]
+
+    # 3. Rejects non-image disguised as .jpg
+    r_fake = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": code,
+            "nickname": "Limit",
+            "short_description": "简短",
+            "detailed_description": "详细",
+        },
+        files=[("images", ("evil.jpg", b"<script>alert(1)</script>", "image/jpeg"))],
+    )
+    assert r_fake.status_code == 400
+
+    # 4. Failed OTP writes zero files to upload_dir
+    r_bad_otp = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": "000000" if code != "000000" else "111111",
+            "nickname": "Limit",
+            "short_description": "简短",
+            "detailed_description": "详细",
+        },
+        files=[("images", ("ok.png", tiny_png, "image/png"))],
+    )
+    assert r_bad_otp.status_code == 400
+    assert not upload_dir.exists() or list(upload_dir.iterdir()) == []
+
+    # 5. Valid multipart submission with 2 images succeeds
+    r_ok = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": code,
+            "nickname": "PhotoGiver",
+            "short_description": "手作相框",
+            "detailed_description": "附两张实物图供审核",
+        },
+        files=[
+            ("images", ("front.png", tiny_png, "image/png")),
+            ("images", ("back.jpg", tiny_jpg, "image/jpeg")),
+        ],
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json()["submission"]["image_count"] == 2
+    stored_initial = set(p.name for p in upload_dir.iterdir())
+    assert len(stored_initial) == 2
+
+    # 6. Admin sees images in overview and can fetch bytes; unauthenticated gets 401
+    ov = client.get("/api/admin/overview", headers=admin_hdr).json()
+    sub = [s for s in ov["submissions"] if s["email"] == "imglimit@example.com"][0]
+    assert len(sub["images"]) == 2
+    img0_id = sub["images"][0]["id"]
+
+    assert client.get(f"/api/admin/images/{img0_id}").status_code == 401
+    img_resp = client.get(f"/api/admin/images/{img0_id}", headers=admin_hdr)
+    assert img_resp.status_code == 200
+    assert img_resp.content == tiny_png
+    assert img_resp.headers["content-type"].startswith("image/png")
+    assert img_resp.headers["x-content-type-options"] == "nosniff"
+
+    # 7. Reject and overwrite submission -> old images cleaned up from disk, new image persisted
+    rej = client.post(
+        f"/api/admin/submissions/{sub['id']}/reject",
+        headers=admin_hdr,
+        json={"reason": "请补充包装照片"},
+    )
+    assert rej.status_code == 200
+
+    code2 = get_submit_otp("imglimit@example.com")
+    r_resub = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "imglimit@example.com",
+            "otp_code": code2,
+            "nickname": "PhotoGiver",
+            "short_description": "手作相框礼盒",
+            "detailed_description": "已重新拍摄包装图",
+        },
+        files=[("images", ("wrapped.webp", tiny_webp, "image/webp"))],
+    )
+    assert r_resub.status_code == 200
+    assert r_resub.json()["submission"]["image_count"] == 1
+
+    stored_after = set(p.name for p in upload_dir.iterdir())
+    assert len(stored_after) == 1
+    assert stored_after.isdisjoint(stored_initial)
+    assert client.get(f"/api/admin/images/{img0_id}", headers=admin_hdr).status_code == 404
+
+    ov2 = client.get("/api/admin/overview", headers=admin_hdr).json()
+    sub2 = [s for s in ov2["submissions"] if s["email"] == "imglimit@example.com"][0]
+    assert len(sub2["images"]) == 1
+    new_img_resp = client.get(f"/api/admin/images/{sub2['images'][0]['id']}", headers=admin_hdr)
+    assert new_img_resp.status_code == 200
+    assert new_img_resp.content == tiny_webp
+    assert new_img_resp.headers["content-type"].startswith("image/webp")
 

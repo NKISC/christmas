@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     admin_token_ttl_seconds: int = 86400
 
     database_path: str = "./data/christmas.db"
+    upload_dir: str = "./data/uploads"
+    max_images_per_submission: int = 5
+    max_image_size_bytes: int = 10 * 1024 * 1024  # 10 MB per image
 
     frontend_url: str = "http://localhost:5173/"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
