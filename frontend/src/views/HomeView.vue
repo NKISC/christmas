@@ -60,7 +60,7 @@
           <p class="deadline-caption">
             {{
               status.awaiting_match
-                ? '管理员正在完成最终配对，惊喜即将揭晓'
+                ? '正在完成最终配对，惊喜即将揭晓'
                 : '报名已截止，请静候揭晓时刻'
             }}
           </p>

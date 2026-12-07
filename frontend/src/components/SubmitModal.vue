@@ -44,13 +44,13 @@
           <div class="form-group">
             <label class="form-label" for="submit-nickname">
               <span>你的昵称</span>
-              <span class="form-hint">最多 40 字</span>
+              <span class="form-hint">最多 25 字</span>
             </label>
             <input
               id="submit-nickname"
               v-model="nickname"
               type="text"
-              maxlength="40"
+              maxlength="25"
               class="form-input"
               placeholder="揭晓时向配对伙伴展示的称呼"
               :disabled="submitting"
@@ -61,15 +61,15 @@
           <div class="form-group">
             <label class="form-label" for="submit-short">
               <span>简短礼物描述</span>
-              <span class="form-hint">揭晓时展示给收礼人（≤120 字）</span>
+              <span class="form-hint">揭晓时展示给收礼人（≤50 字）</span>
             </label>
             <input
               id="submit-short"
               v-model="shortDescription"
               type="text"
-              maxlength="120"
+              maxlength="50"
               class="form-input"
-              placeholder="例如：手工针织暖冬围巾 / 圣诞限定香薰蜡烛"
+              placeholder="例如：圣诞老人手办 / 拐杖糖套装"
               :disabled="submitting"
               required
             />
