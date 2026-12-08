@@ -4,6 +4,7 @@ export type SubmissionStatus = 'pending' | 'approved' | 'rejected'
 export interface PublicStatus {
   phase: EventPhase
   approved_count: number
+  approved_nicknames?: string[]
   submission_deadline: string
   reveal_time: string
   event_location: string

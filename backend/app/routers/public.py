@@ -61,10 +61,20 @@ def get_public_status(request: Request) -> PublicStatusResponse:
     settings = request.app.state.settings
     with get_db(settings.database_path) as conn:
         state = compute_event_state(conn)
+        nickname_rows = conn.execute(
+            """
+            SELECT nickname
+            FROM submissions
+            WHERE status = 'approved'
+            ORDER BY COALESCE(reviewed_at, updated_at) ASC, id ASC
+            """
+        ).fetchall()
+        approved_nicknames = [row["nickname"] for row in nickname_rows]
 
     return PublicStatusResponse(
         phase=state.phase,
         approved_count=state.approved_count,
+        approved_nicknames=approved_nicknames,
         submission_deadline=state.submission_deadline,
         reveal_time=state.reveal_time,
         event_location=state.event_location,

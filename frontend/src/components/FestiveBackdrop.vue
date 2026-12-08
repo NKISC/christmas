@@ -26,18 +26,20 @@
     </div>
 
     <!-- Corner botanical ornaments -->
-    <img
-      :src="cornerTopLeft"
-      alt=""
-      class="corner-art corner-art--top-left"
-      draggable="false"
-    />
-    <img
-      :src="cornerBottomRight"
-      alt=""
-      class="corner-art corner-art--bottom-right"
-      draggable="false"
-    />
+    <template v-if="showCorners">
+      <img
+        :src="cornerTopLeft"
+        alt=""
+        class="corner-art corner-art--top-left"
+        draggable="false"
+      />
+      <img
+        :src="cornerBottomRight"
+        alt=""
+        class="corner-art corner-art--bottom-right"
+        draggable="false"
+      />
+    </template>
   </div>
 </template>
 
@@ -48,9 +50,11 @@ import cornerBottomRight from '../assets/corner-bottom-right.webp'
 withDefaults(
   defineProps<{
     paused?: boolean
+    showCorners?: boolean
   }>(),
   {
     paused: false,
+    showCorners: true,
   },
 )
 

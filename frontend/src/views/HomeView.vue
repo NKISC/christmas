@@ -1,80 +1,150 @@
 <template>
   <div class="home-page">
-    <FestiveBackdrop :paused="submitModalOpen || queryModalOpen" />
+    <FestiveBackdrop :paused="modalsOpen" :show-corners="false" />
+    <SnowfallCanvas :paused="modalsOpen" />
 
-    <main class="hero-stage">
-      <!-- Exaggerated two-line brush calligraphy title -->
-      <h1 class="hero-title" aria-label="Gift Exchange">
-        <span class="hero-title__line hero-title__line--first">Gift</span>
-        <span class="hero-title__line hero-title__line--second">Exchange</span>
-      </h1>
+    <!-- First-fold full-viewport Hero Screen -->
+    <section class="hero-screen" aria-label="活动主视觉">
+      <img
+        :src="cornerTopLeft"
+        alt=""
+        class="hero-corner hero-corner--top-left"
+        draggable="false"
+        aria-hidden="true"
+      />
+      <img
+        :src="cornerBottomRight"
+        alt=""
+        class="hero-corner hero-corner--bottom-right"
+        draggable="false"
+        aria-hidden="true"
+      />
 
-      <!-- Permanent, prominent reveal-time centerpiece across all phases -->
-      <section class="reveal-spotlight" aria-label="揭晓时刻">
-        <div class="reveal-spotlight__eyebrow">
-          <span class="hairline" />
-          <span>{{ phaseEyebrow }}</span>
-          <span class="hairline" />
-        </div>
+      <main class="hero-stage">
+        <!-- Exaggerated two-line brush calligraphy title -->
+        <h1 class="hero-title" aria-label="Gift Exchange">
+          <span class="hero-title__line hero-title__line--first">Gift</span>
+          <span class="hero-title__line hero-title__line--second">Exchange</span>
+        </h1>
 
-        <div v-if="status" class="reveal-spotlight__time">
-          <span class="reveal-date">{{ heroRevealTime.dateText }}</span>
-          <span v-if="heroRevealTime.timeText" class="reveal-clock">{{ heroRevealTime.timeText }}</span>
-        </div>
-        <div v-else-if="!loadError" class="reveal-spotlight__time reveal-spotlight__time--loading">
-          <span>加载中...</span>
-        </div>
+        <!-- Permanent, prominent reveal-time centerpiece across all phases -->
+        <section class="reveal-spotlight" aria-label="揭晓时刻">
+          <div class="reveal-spotlight__eyebrow">
+            <span class="hairline" />
+            <span>{{ phaseEyebrow }}</span>
+            <span class="hairline" />
+          </div>
 
-        <p v-if="status?.event_location" class="reveal-spotlight__location">
-          {{ status.event_location }}
-        </p>
-      </section>
+          <div v-if="status" class="reveal-spotlight__time">
+            <span class="reveal-date">{{ heroRevealTime.dateText }}</span>
+            <span v-if="heroRevealTime.timeText" class="reveal-clock">{{ heroRevealTime.timeText }}</span>
+          </div>
+          <div v-else-if="!loadError" class="reveal-spotlight__time reveal-spotlight__time--loading">
+            <span>加载中...</span>
+          </div>
 
-      <!-- Approved participant counter -->
-      <p class="approved-counter" v-if="status">
-        已有 <span class="approved-counter__num">{{ status.approved_count }}</span> 人参与活动
-      </p>
-      <p v-else-if="loadError" class="load-error">
-        {{ loadError }}
-        <button type="button" class="retry-inline" @click="fetchStatus">重试</button>
-      </p>
-
-      <!-- Single clean primary action tailored to current phase -->
-      <div v-if="status" class="cta-zone">
-        <template v-if="status.phase === 'open'">
-          <button type="button" class="hero-cta" @click="openSubmitModal('')">
-            <Gift :size="19" />
-            <span>提交礼物</span>
-          </button>
-          <button type="button" class="secondary-link" @click="queryModalOpen = true">
-            已提交？查询审核状态
-          </button>
-          <p class="deadline-caption">报名截止：{{ formatDateTimeCn(status.submission_deadline) }}</p>
-        </template>
-
-        <template v-else-if="status.phase === 'waiting'">
-          <button type="button" class="hero-cta" @click="queryModalOpen = true">
-            <Search :size="18" />
-            <span>查询审核状态</span>
-          </button>
-          <p class="deadline-caption">
-            {{
-              status.awaiting_match
-                ? '正在完成最终配对，惊喜即将揭晓'
-                : '报名已截止，请静候揭晓时刻'
-            }}
+          <p v-if="status?.event_location" class="reveal-spotlight__location">
+            {{ status.event_location }}
           </p>
-        </template>
+        </section>
 
-        <template v-else>
-          <button type="button" class="hero-cta hero-cta--gold" @click="queryModalOpen = true">
-            <Sparkles :size="19" />
-            <span>查看揭晓结果</span>
-          </button>
-          <p class="deadline-caption">验证您的邮箱，揭晓送礼对象与即将收到的礼物</p>
-        </template>
+        <!-- Approved participant counter -->
+        <p class="approved-counter" v-if="status">
+          已有 <span class="approved-counter__num">{{ status.approved_count }}</span> 人参与活动
+        </p>
+        <p v-else-if="loadError" class="load-error">
+          {{ loadError }}
+          <button type="button" class="retry-inline" @click="fetchStatus">重试</button>
+        </p>
+
+        <!-- CTA area tailored to current phase -->
+        <div v-if="status" class="cta-zone">
+          <template v-if="status.phase === 'open'">
+            <div class="cta-row">
+              <button type="button" class="hero-cta hero-cta--gold-pill" @click="openSubmitModal('')">
+                <Gift :size="18" :stroke-width="2" />
+                <span>提交礼物</span>
+                <ArrowRight :size="17" :stroke-width="2" class="hero-cta__arrow" />
+              </button>
+              <button type="button" class="hero-cta-secondary" @click="queryModalOpen = true">
+                <span>查询审核状态</span>
+              </button>
+            </div>
+            <p class="deadline-caption">报名截止：{{ formatDateTimeCn(status.submission_deadline) }}</p>
+          </template>
+
+          <template v-else-if="status.phase === 'waiting'">
+            <button type="button" class="hero-cta" @click="queryModalOpen = true">
+              <Search :size="18" />
+              <span>查询审核状态</span>
+            </button>
+            <p class="deadline-caption">
+              {{
+                status.awaiting_match
+                  ? '正在完成最终配对，惊喜即将揭晓'
+                  : '报名已截止，请静候揭晓时刻'
+              }}
+            </p>
+          </template>
+
+          <template v-else>
+            <button type="button" class="hero-cta hero-cta--gold-pill" @click="queryModalOpen = true">
+              <Sparkles :size="19" />
+              <span>查看揭晓结果</span>
+              <ArrowRight :size="17" :stroke-width="2" class="hero-cta__arrow" />
+            </button>
+            <p class="deadline-caption">验证您的邮箱，揭晓送礼对象与即将收到的礼物</p>
+          </template>
+        </div>
+      </main>
+
+      <!-- Centered downward scroll prompt at the bottom of the first screen -->
+      <button
+        type="button"
+        class="scroll-cue"
+        aria-label="向下滚动查看更多内容"
+        @click="scrollToContent"
+      >
+        <span class="scroll-cue__label">向下探索</span>
+        <span class="scroll-cue__icon" aria-hidden="true">
+          <ChevronDown :size="20" :stroke-width="1.8" />
+        </span>
+      </button>
+    </section>
+
+    <!-- Below-the-fold editorial content -->
+    <div class="content-flow">
+      <div class="section-divider" aria-hidden="true">
+        <span class="section-divider__line" />
+        <span class="section-divider__diamond" />
+        <span class="section-divider__line" />
       </div>
-    </main>
+
+      <NicknameCloud
+        :nicknames="approvedNicknames"
+        :approved-count="status?.approved_count ?? 0"
+      />
+
+      <div class="section-divider" aria-hidden="true">
+        <span class="section-divider__line" />
+        <span class="section-divider__diamond" />
+        <span class="section-divider__line" />
+      </div>
+
+      <ExchangeProcess />
+
+      <div class="section-divider" aria-hidden="true">
+        <span class="section-divider__line" />
+        <span class="section-divider__diamond" />
+        <span class="section-divider__line" />
+      </div>
+
+      <ExchangeRules />
+
+      <footer class="page-footer">
+        <p class="page-footer__sig">Nankai Secondary School International Department · Gift Exchange</p>
+      </footer>
+    </div>
 
     <!-- Quiet corner link to Admin Dashboard -->
     <router-link to="/admin" class="admin-whisper" title="管理员入口">
@@ -99,10 +169,16 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Gift, Search, Sparkles } from 'lucide-vue-next'
+import { ArrowRight, ChevronDown, Gift, Search, Sparkles } from 'lucide-vue-next'
 import { api, ApiError, type PublicStatus } from '../api/client'
+import cornerBottomRight from '../assets/corner-bottom-right.webp'
+import cornerTopLeft from '../assets/corner-top-left.webp'
+import ExchangeProcess from '../components/ExchangeProcess.vue'
+import ExchangeRules from '../components/ExchangeRules.vue'
 import FestiveBackdrop from '../components/FestiveBackdrop.vue'
+import NicknameCloud from '../components/NicknameCloud.vue'
 import QueryModal from '../components/QueryModal.vue'
+import SnowfallCanvas from '../components/SnowfallCanvas.vue'
 import SubmitModal from '../components/SubmitModal.vue'
 import { formatDateTimeCn, formatHeroDate } from '../utils/time'
 
@@ -112,6 +188,10 @@ const loadError = ref('')
 const submitModalOpen = ref(false)
 const queryModalOpen = ref(false)
 const resubmitEmail = ref('')
+
+const modalsOpen = computed(() => submitModalOpen.value || queryModalOpen.value)
+
+const approvedNicknames = computed(() => status.value?.approved_nicknames ?? [])
 
 const heroRevealTime = computed(() => {
   if (!status.value) return { dateText: '', timeText: '' }
@@ -146,6 +226,13 @@ function handleSwitchToResubmit(email: string) {
   openSubmitModal(email)
 }
 
+function scrollToContent() {
+  const target = document.getElementById('community')
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+}
+
 onMounted(() => {
   fetchStatus()
 })
@@ -155,12 +242,43 @@ onMounted(() => {
 .home-page {
   position: relative;
   min-height: 100dvh;
+  overflow-x: hidden;
+}
+
+/* Full-viewport first fold */
+.hero-screen {
+  position: relative;
+  z-index: 2;
+  min-height: 100dvh;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: clamp(28px, 6vh, 64px) clamp(20px, 5vw, 48px);
-  overflow-x: hidden;
+  padding: clamp(32px, 6vh, 64px) clamp(20px, 5vw, 48px) clamp(84px, 11vh, 112px);
+  overflow: hidden;
+}
+
+.hero-corner {
+  position: absolute;
+  height: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+  z-index: 1;
+  filter: drop-shadow(0 12px 26px rgba(26, 2, 5, 0.42));
+}
+
+.hero-corner--top-left {
+  top: 0;
+  left: 0;
+  width: clamp(190px, 27vw, 410px);
+}
+
+.hero-corner--bottom-right {
+  right: 0;
+  bottom: 0;
+  width: clamp(195px, 28vw, 430px);
 }
 
 .hero-stage {
@@ -174,7 +292,7 @@ onMounted(() => {
   text-align: center;
 }
 
-/* Exaggerated two-line brush calligraphy title matching Image 3 */
+/* Exaggerated two-line brush calligraphy title */
 .hero-title {
   margin: 0 0 clamp(18px, 3.2vh, 32px);
   font-family: var(--font-brush);
@@ -208,7 +326,7 @@ onMounted(() => {
   transform: rotate(-2deg);
 }
 
-/* Permanent, prominent reveal-time display (bold and serene across all phases) */
+/* Permanent, prominent reveal-time display */
 .reveal-spotlight {
   margin-bottom: clamp(18px, 3vh, 28px);
   display: flex;
@@ -272,7 +390,7 @@ onMounted(() => {
 
 /* Approved count */
 .approved-counter {
-  margin: 0 0 clamp(26px, 4.4vh, 40px);
+  margin: 0 0 clamp(24px, 4vh, 36px);
   font-size: clamp(15px, 2.2vw, 17px);
   letter-spacing: 0.06em;
   color: rgba(255, 244, 228, 0.9);
@@ -303,11 +421,20 @@ onMounted(() => {
   font-size: 13px;
 }
 
-/* Single focused CTA area */
+/* CTA Zone: side-by-side dual pill layout */
 .cta-zone {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 14px;
+  width: 100%;
+}
+
+.cta-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   gap: 14px;
 }
 
@@ -316,64 +443,187 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-width: clamp(210px, 52vw, 256px);
-  padding: 15px 34px;
+  height: 54px;
+  padding: 0 30px;
   border-radius: 999px;
   border: 1px solid rgba(255, 236, 179, 0.72);
   background: linear-gradient(180deg, #fffdf7 0%, #f9ebd2 100%);
   color: #7e0b14;
-  font-size: 16.5px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
   box-shadow:
-    0 14px 36px rgba(28, 2, 5, 0.45),
-    0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+    0 14px 34px rgba(28, 2, 5, 0.44),
+    0 0 0 1px rgba(255, 255, 255, 0.45) inset;
   transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.hero-cta--gold-pill {
+  border-color: rgba(255, 242, 198, 0.78);
+  background: linear-gradient(180deg, #f3cd6c 0%, #dda941 100%);
+  color: #36080d;
+  box-shadow:
+    0 14px 34px rgba(28, 2, 5, 0.46),
+    0 0 24px rgba(244, 198, 87, 0.26),
+    inset 0 1px 0 rgba(255, 248, 224, 0.65);
 }
 
 .hero-cta:hover {
   transform: translateY(-2px);
   box-shadow:
-    0 18px 42px rgba(28, 2, 5, 0.52),
-    0 0 24px rgba(255, 224, 130, 0.35);
+    0 18px 40px rgba(28, 2, 5, 0.52),
+    0 0 28px rgba(255, 224, 130, 0.36);
+}
+
+.hero-cta:hover .hero-cta__arrow {
+  transform: translateX(3px);
+}
+
+.hero-cta__arrow {
+  transition: transform 0.2s ease;
 }
 
 .hero-cta:active {
   transform: translateY(0);
 }
 
-.hero-cta--gold {
-  border-color: rgba(255, 245, 206, 0.85);
-  background: linear-gradient(135deg, #ffe799 0%, #f5c348 52%, #e09c24 100%);
-  color: #4b090e;
+.hero-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 54px;
+  padding: 0 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 228, 174, 0.42);
+  background: rgba(34, 4, 8, 0.44);
+  backdrop-filter: blur(8px);
+  color: #fff7ea;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  box-shadow: 0 12px 28px rgba(24, 2, 5, 0.34);
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.hero-cta-secondary:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 232, 175, 0.8);
+  background: rgba(54, 6, 12, 0.62);
   box-shadow:
-    0 14px 38px rgba(28, 2, 5, 0.48),
-    0 0 28px rgba(248, 204, 88, 0.42);
+    0 16px 34px rgba(24, 2, 5, 0.42),
+    0 0 20px rgba(255, 220, 140, 0.16);
 }
 
-.secondary-link {
-  border: none;
-  background: transparent;
-  padding: 6px 12px;
-  font-size: 14px;
-  letter-spacing: 0.04em;
-  color: rgba(255, 238, 206, 0.84);
-  text-decoration: underline;
-  text-underline-offset: 5px;
-  text-decoration-color: rgba(255, 226, 152, 0.42);
-  transition: color 0.18s ease, text-decoration-color 0.18s ease;
-}
-
-.secondary-link:hover {
-  color: #fff8e6;
-  text-decoration-color: rgba(255, 226, 152, 0.9);
+.hero-cta-secondary:active {
+  transform: translateY(0);
 }
 
 .deadline-caption {
   margin: 2px 0 0;
   font-size: 13px;
   letter-spacing: 0.05em;
-  color: rgba(255, 232, 204, 0.68);
+  color: rgba(255, 232, 204, 0.72);
+}
+
+/* Bottom center scroll prompt */
+.scroll-cue {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(16px, 2.8vh, 28px);
+  transform: translateX(-50%);
+  z-index: 4;
+  border: none;
+  background: transparent;
+  padding: 8px 16px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: rgba(255, 234, 188, 0.78);
+  transition: color 0.2s ease;
+}
+
+.scroll-cue:hover {
+  color: #fff4d2;
+}
+
+.scroll-cue__label {
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  text-transform: uppercase;
+}
+
+.scroll-cue__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: scroll-cue-float 2.2s ease-in-out infinite;
+}
+
+@keyframes scroll-cue-float {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateY(6px);
+    opacity: 1;
+  }
+}
+
+/* Below-the-fold flow */
+.content-flow {
+  position: relative;
+  z-index: 2;
+  background:
+    radial-gradient(ellipse 75% 420px at 50% 18%, rgba(162, 18, 28, 0.24) 0%, transparent 72%),
+    radial-gradient(ellipse 68% 420px at 50% 56%, rgba(146, 15, 24, 0.22) 0%, transparent 72%),
+    radial-gradient(ellipse 75% 460px at 50% 88%, rgba(124, 12, 20, 0.2) 0%, transparent 72%);
+}
+
+.section-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.section-divider__line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(246, 206, 114, 0.34), transparent);
+}
+
+.section-divider__diamond {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: 1px solid rgba(251, 214, 122, 0.65);
+  background: rgba(251, 214, 122, 0.22);
+}
+
+.page-footer {
+  text-align: center;
+  padding: 12px 24px clamp(40px, 6vh, 56px);
+}
+
+.page-footer__sig {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: rgba(248, 224, 186, 0.42);
 }
 
 .admin-whisper {
@@ -395,10 +645,62 @@ onMounted(() => {
   background: rgba(255, 255, 255, 0.08);
 }
 
+/* Tablet portrait */
+@media (max-width: 1024px) and (orientation: portrait) {
+  .hero-corner--top-left {
+    width: clamp(190px, 34vw, 320px);
+  }
+  .hero-corner--bottom-right {
+    width: clamp(200px, 36vw, 335px);
+  }
+}
+
+/* Mobile portrait */
 @media (max-width: 640px) {
-  .home-page {
+  .hero-screen {
     padding-top: max(74px, env(safe-area-inset-top));
-    padding-bottom: max(76px, env(safe-area-inset-bottom));
+    padding-bottom: max(92px, env(safe-area-inset-bottom));
+  }
+
+  .hero-corner--top-left {
+    width: clamp(148px, 42vw, 200px);
+    top: -6px;
+    left: -6px;
+    opacity: 0.94;
+  }
+
+  .hero-corner--bottom-right {
+    width: clamp(156px, 44vw, 210px);
+    right: -6px;
+    bottom: -6px;
+    opacity: 0.94;
+  }
+
+  .cta-row {
+    gap: 10px;
+  }
+
+  .hero-cta,
+  .hero-cta-secondary {
+    height: 48px;
+    padding: 0 20px;
+    font-size: 14.5px;
+  }
+}
+
+/* Short landscape viewports */
+@media (max-height: 540px) {
+  .hero-corner--top-left {
+    width: clamp(120px, 22vh, 210px);
+  }
+  .hero-corner--bottom-right {
+    width: clamp(125px, 24vh, 220px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-cue__icon {
+    animation: none;
   }
 }
 </style>

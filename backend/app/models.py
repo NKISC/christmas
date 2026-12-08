@@ -12,6 +12,7 @@ def _clean_text(value: str) -> str:
 class PublicStatusResponse(BaseModel):
     phase: Literal["open", "waiting", "revealed"]
     approved_count: int
+    approved_nicknames: list[str] = Field(default_factory=list)
     submission_deadline: str
     reveal_time: str
     event_location: str

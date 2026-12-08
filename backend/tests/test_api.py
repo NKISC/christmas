@@ -133,6 +133,7 @@ def test_full_gift_exchange_lifecycle(env):
     status = client.get("/api/public/status").json()
     assert status["phase"] == "open"
     assert status["approved_count"] == 0
+    assert status["approved_nicknames"] == []
     assert status["event_location"] == "公能楼 A203"
 
     # 2. Three users submit gifts (case-insensitive email normalization)
@@ -174,8 +175,10 @@ def test_full_gift_exchange_lifecycle(env):
         assert app_resp.status_code == 200
         assert app_resp.json()["mail_sent"] is True
 
-    # Approved count should now be 2
-    assert client.get("/api/public/status").json()["approved_count"] == 2
+    # Approved count should now be 2 and nicknames should only include approved users
+    status_after_two = client.get("/api/public/status").json()
+    assert status_after_two["approved_count"] == 2
+    assert set(status_after_two["approved_nicknames"]) == {"Alice", "Bob"}
 
     # 5. Rejected user Carol checks status via OTP, then resubmits overwriting old record
     q_otp = client.post("/api/public/otp/send", json={"email": "carol@example.com", "purpose": "query"})
