@@ -234,6 +234,7 @@ const sparkles: SparkleDot[] = [
   right: 0;
   bottom: 0;
   width: clamp(195px, 28vw, 430px);
+  transform: translateY(28.2%);
 }
 
 /* Tablet portrait */

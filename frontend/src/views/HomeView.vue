@@ -114,6 +114,24 @@
 
     <!-- Below-the-fold editorial content -->
     <div class="content-flow">
+      <!-- Festive side-peeking ornaments framing the scrolled sections -->
+      <img
+        :src="sideLeftOrnament"
+        alt=""
+        class="side-ornament side-ornament--left"
+        draggable="false"
+        loading="lazy"
+        aria-hidden="true"
+      />
+      <img
+        :src="sideRightOrnament"
+        alt=""
+        class="side-ornament side-ornament--right"
+        draggable="false"
+        loading="lazy"
+        aria-hidden="true"
+      />
+
       <div class="section-divider" aria-hidden="true">
         <span class="section-divider__line" />
         <span class="section-divider__diamond" />
@@ -173,6 +191,8 @@ import { ArrowRight, ChevronDown, Gift, Search, Sparkles } from 'lucide-vue-next
 import { api, ApiError, type PublicStatus } from '../api/client'
 import cornerBottomRight from '../assets/corner-bottom-right.webp'
 import cornerTopLeft from '../assets/corner-top-left.webp'
+import sideLeftOrnament from '../assets/side-left-ornament.webp'
+import sideRightOrnament from '../assets/side-right-ornament.webp'
 import ExchangeProcess from '../components/ExchangeProcess.vue'
 import ExchangeRules from '../components/ExchangeRules.vue'
 import FestiveBackdrop from '../components/FestiveBackdrop.vue'
@@ -256,7 +276,6 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   padding: clamp(32px, 6vh, 64px) clamp(20px, 5vw, 48px) clamp(84px, 11vh, 112px);
-  overflow: hidden;
 }
 
 .hero-corner {
@@ -275,10 +294,13 @@ onMounted(() => {
   width: clamp(190px, 27vw, 410px);
 }
 
+/* Extended bottom-right pine bough: top 71.8% sits inside the hero identically to before,
+   while the lower 28.2% cascades organically across the fold without a straight cutoff. */
 .hero-corner--bottom-right {
   right: 0;
   bottom: 0;
   width: clamp(195px, 28vw, 430px);
+  transform: translateY(28.2%);
 }
 
 .hero-stage {
@@ -590,6 +612,30 @@ onMounted(() => {
     radial-gradient(ellipse 75% 460px at 50% 88%, rgba(124, 12, 20, 0.2) 0%, transparent 72%);
 }
 
+.side-ornament {
+  position: absolute;
+  height: auto;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 14px 28px rgba(18, 1, 4, 0.48));
+}
+
+.side-ornament--left {
+  left: 0;
+  top: 29%;
+  width: clamp(165px, 20vw, 295px);
+  transform: translateX(-14%);
+}
+
+.side-ornament--right {
+  right: 0;
+  top: 63%;
+  width: clamp(165px, 20vw, 295px);
+  transform: translateX(14%);
+}
+
 .section-divider {
   display: flex;
   align-items: center;
@@ -645,6 +691,20 @@ onMounted(() => {
   background: rgba(255, 255, 255, 0.08);
 }
 
+@media (max-width: 1280px) and (min-width: 641px) {
+  .side-ornament--left {
+    width: clamp(150px, 19vw, 240px);
+    transform: translateX(-28%);
+    opacity: 0.86;
+  }
+
+  .side-ornament--right {
+    width: clamp(150px, 19vw, 240px);
+    transform: translateX(28%);
+    opacity: 0.86;
+  }
+}
+
 /* Tablet portrait */
 @media (max-width: 1024px) and (orientation: portrait) {
   .hero-corner--top-left {
@@ -673,7 +733,22 @@ onMounted(() => {
     width: clamp(156px, 44vw, 210px);
     right: -6px;
     bottom: -6px;
+    transform: translateY(28.2%);
     opacity: 0.94;
+  }
+
+  .side-ornament--left {
+    width: clamp(104px, 29vw, 148px);
+    top: 24.5%;
+    transform: translateX(-38%);
+    opacity: 0.78;
+  }
+
+  .side-ornament--right {
+    width: clamp(104px, 29vw, 148px);
+    top: 53.5%;
+    transform: translateX(38%);
+    opacity: 0.78;
   }
 
   .cta-row {
