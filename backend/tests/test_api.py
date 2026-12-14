@@ -156,10 +156,6 @@ def test_full_gift_exchange_lifecycle(env):
     assert "—— Secret Santas" in alice_confirm["text"]
     assert settings.frontend_url in alice_confirm["text"]
 
-    # Duplicate submission while pending is blocked
-    dup = client.post("/api/public/otp/send", json={"email": "alice@example.com", "purpose": "submit"})
-    assert dup.status_code == 409
-
     # 3. Admin inspects submissions (sees detailed_description)
     overview = client.get("/api/admin/overview", headers=admin_hdr).json()
     assert overview["pending_count"] == 3
@@ -597,4 +593,127 @@ def test_submission_image_upload_validation_admin_view_and_cleanup(env):
     assert new_img_resp.status_code == 200
     assert new_img_resp.content == tiny_webp
     assert new_img_resp.headers["content-type"].startswith("image/webp")
+
+
+def test_edit_pending_and_approved_submissions_requires_rereview(env):
+    from pathlib import Path
+
+    client, settings, mailer = env
+    settings.otp_cooldown_seconds = 0
+    admin_hdr = _admin_headers(client)
+    upload_dir = Path(settings.upload_dir)
+    tiny_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    tiny_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+    # 1. Initial submission with an image -> pending
+    otp1 = client.post("/api/public/otp/send", json={"email": "editme@example.com", "purpose": "submit"})
+    assert otp1.status_code == 200
+    r1 = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "editme@example.com",
+            "otp_code": mailer.last_otp_for("editme@example.com"),
+            "nickname": "OldNick",
+            "short_description": "旧礼物",
+            "detailed_description": "旧礼物详细说明",
+        },
+        files=[("images", ("old.png", tiny_png, "image/png"))],
+    )
+    assert r1.status_code == 200
+    assert r1.json()["submission"]["status"] == "pending"
+    initial_files = set(p.name for p in upload_dir.iterdir())
+    assert len(initial_files) == 1
+
+    # 2. Edit while pending -> allowed, overwrites record & cleans up old image
+    otp2 = client.post("/api/public/otp/send", json={"email": "editme@example.com", "purpose": "submit"})
+    assert otp2.status_code == 200
+    assert "覆盖" in otp2.json()["message"]
+    r2 = client.post(
+        "/api/public/submissions",
+        data={
+            "email": "editme@example.com",
+            "otp_code": mailer.last_otp_for("editme@example.com"),
+            "nickname": "PendingNick",
+            "short_description": "修改后的待审礼物",
+            "detailed_description": "修改后的详细说明",
+        },
+        files=[("images", ("new.jpg", tiny_jpg, "image/jpeg"))],
+    )
+    assert r2.status_code == 200
+    assert r2.json()["submission"]["status"] == "pending"
+    assert r2.json()["submission"]["nickname"] == "PendingNick"
+    after_pending_edit_files = set(p.name for p in upload_dir.iterdir())
+    assert len(after_pending_edit_files) == 1
+    assert after_pending_edit_files.isdisjoint(initial_files)
+
+    # 3. Admin approves -> appears in public approved count & nicknames
+    ov = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert len(ov["submissions"]) == 1
+    sub_id = ov["submissions"][0]["id"]
+    app_resp = client.post(f"/api/admin/submissions/{sub_id}/approve", headers=admin_hdr)
+    assert app_resp.status_code == 200
+
+    pub_before = client.get("/api/public/status").json()
+    assert pub_before["approved_count"] == 1
+    assert pub_before["approved_nicknames"] == ["PendingNick"]
+
+    # 4. Edit while approved -> allowed before deadline, resets status to pending & removes from approved list
+    otp3 = client.post("/api/public/otp/send", json={"email": "editme@example.com", "purpose": "submit"})
+    assert otp3.status_code == 200
+    assert "重新审核" in otp3.json()["message"]
+    r3 = client.post(
+        "/api/public/submissions",
+        json={
+            "email": "editme@example.com",
+            "otp_code": mailer.last_otp_for("editme@example.com"),
+            "nickname": "UpdatedNick",
+            "short_description": "更换后的全新礼物",
+            "detailed_description": "更换后的详细说明",
+        },
+    )
+    assert r3.status_code == 200
+    assert r3.json()["submission"]["status"] == "pending"
+    assert r3.json()["submission"]["nickname"] == "UpdatedNick"
+    assert r3.json()["submission"]["image_count"] == 0
+    assert "重置" in r3.json()["message"]
+    assert list(upload_dir.iterdir()) == []
+
+    # Immediately removed from public approved count & nicknames
+    pub_after = client.get("/api/public/status").json()
+    assert pub_after["approved_count"] == 0
+    assert pub_after["approved_nicknames"] == []
+
+    # Admin sees only 1 row, back in pending with reviewed_at cleared
+    ov2 = client.get("/api/admin/overview", headers=admin_hdr).json()
+    assert len(ov2["submissions"]) == 1
+    assert ov2["pending_count"] == 1
+    assert ov2["approved_count"] == 0
+    assert ov2["submissions"][0]["status"] == "pending"
+    assert ov2["submissions"][0]["reviewed_at"] is None
+    assert ov2["submissions"][0]["short_description"] == "更换后的全新礼物"
+
+    # Confirmation email sent for each of the 3 submissions
+    confirm_emails = [
+        m for m in mailer.sent
+        if m["to"] == "editme@example.com" and m["subject"] == "🎄 叮咚！你的圣诞礼物报名已送达！"
+    ]
+    assert len(confirm_emails) == 3
+    assert "更换后的全新礼物" in confirm_emails[-1]["text"]
+
+    # 5. Admin re-approves, then after deadline editing is blocked
+    assert client.post(f"/api/admin/submissions/{sub_id}/approve", headers=admin_hdr).status_code == 200
+    assert client.get("/api/public/status").json()["approved_nicknames"] == ["UpdatedNick"]
+
+    now = utc_now().astimezone(SHANGHAI_TZ)
+    client.put(
+        "/api/admin/settings",
+        headers=admin_hdr,
+        json={
+            "submission_deadline": (now - timedelta(hours=1)).isoformat(),
+            "reveal_time": (now + timedelta(hours=4)).isoformat(),
+            "event_location": "公能楼 A205",
+        },
+    )
+    blocked_otp = client.post("/api/public/otp/send", json={"email": "editme@example.com", "purpose": "submit"})
+    assert blocked_otp.status_code == 400
 

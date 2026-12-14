@@ -9,7 +9,7 @@
         <div class="modal-header">
           <h2 id="submit-modal-title" class="modal-title">提交我的圣诞礼物</h2>
           <p class="modal-subtitle">
-            每个邮箱仅可提交一次（若审核未通过，可重新提交并覆盖原记录）。
+            报名截止前可使用同一邮箱重新提交以修改礼物信息（将覆盖原记录，并需重新审核）。
           </p>
         </div>
 

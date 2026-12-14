@@ -133,6 +133,7 @@
             class="alert-box alert-box--info"
           >
             您的礼物表单正在等待管理员审核，审核结果将第一时间发送至您的邮箱。
+            <template v-if="result.phase === 'open'">如需更改，可在报名截止前修改并重新提交。</template>
           </div>
 
           <div
@@ -140,6 +141,7 @@
             class="alert-box alert-box--success"
           >
             您的礼物已通过审核！请静候 <strong>{{ formatDateTimeCn(result.reveal_time) }}</strong> 的揭晓时刻，届时将发送邮件提醒您回到本页面查看。
+            <template v-if="result.phase === 'open'">若在报名截止前修改礼物信息，需重新通过审核。</template>
           </div>
 
           <div v-else class="alert-box alert-box--error">
@@ -157,6 +159,22 @@
             >
               修改并重新提交
             </button>
+            <template v-else-if="result.phase === 'open'">
+              <button
+                type="button"
+                class="btn-secondary"
+                @click="$emit('resubmit', result.submission.email)"
+              >
+                修改礼物信息
+              </button>
+              <button
+                type="button"
+                class="btn-primary result-close-btn"
+                @click="$emit('close')"
+              >
+                我知道了
+              </button>
+            </template>
             <button
               v-else
               type="button"

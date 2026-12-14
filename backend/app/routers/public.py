@@ -112,25 +112,16 @@ async def send_otp(payload: OtpSendRequest, request: Request) -> OtpSendResponse
             if state.phase != "open":
                 raise HTTPException(
                     status_code=400,
-                    detail="报名已截止，当前无法提交新的礼物表单。",
+                    detail="报名已截止，当前无法提交或修改礼物表单。",
                 )
-            if existing is not None:
-                if existing["status"] == "pending":
-                    raise HTTPException(
-                        status_code=409,
-                        detail="该邮箱已提交表单并正在审核中，无需重复提交，可前往查询审核状态。",
-                    )
-                if existing["status"] == "approved":
-                    raise HTTPException(
-                        status_code=409,
-                        detail="该邮箱的礼物已通过审核，无需重复提交，请静候揭晓时刻。",
-                    )
         else:
             if existing is None:
                 raise HTTPException(
                     status_code=404,
                     detail="未找到该邮箱的提交记录，请检查邮箱是否填写正确。",
                 )
+
+        existing_status = existing["status"] if existing is not None else None
 
         try:
             code = create_otp(conn, settings, email, payload.purpose)
@@ -150,8 +141,15 @@ async def send_otp(payload: OtpSendRequest, request: Request) -> OtpSendResponse
             detail=f"验证码邮件发送失败，请稍后重试（{exc}）。",
         ) from exc
 
+    if payload.purpose == "submit" and existing_status == "approved":
+        otp_message = "验证码已发送至您的邮箱，请注意查收（提示：修改已通过审核的礼物后，将重置为待审核状态并需重新审核）。"
+    elif payload.purpose == "submit" and existing_status == "pending":
+        otp_message = "验证码已发送至您的邮箱，请注意查收（提示：重新提交将覆盖原待审核的礼物信息）。"
+    else:
+        otp_message = "验证码已发送至您的邮箱，请注意查收（如未收到请检查垃圾邮件箱）。"
+
     return OtpSendResponse(
-        message="验证码已发送至您的邮箱，请注意查收（如未收到请检查垃圾邮件箱）。",
+        message=otp_message,
         cooldown_seconds=settings.otp_cooldown_seconds,
         expires_in_seconds=settings.otp_ttl_seconds,
     )
@@ -230,20 +228,13 @@ async def submit_gift(
             if state.phase != "open":
                 raise HTTPException(
                     status_code=400,
-                    detail="报名已截止，当前无法提交表单。",
+                    detail="报名已截止，当前无法提交或修改表单。",
                 )
 
             existing = conn.execute(
                 "SELECT id, status FROM submissions WHERE email = ?",
                 (email,),
             ).fetchone()
-            if existing is not None and existing["status"] in ("pending", "approved"):
-                msg = (
-                    "该邮箱已提交表单并正在审核中，请等待审核结果。"
-                    if existing["status"] == "pending"
-                    else "该邮箱的礼物已通过审核，不可重复提交。"
-                )
-                raise HTTPException(status_code=409, detail=msg)
 
             try:
                 verify_and_consume_otp(conn, settings, email, "submit", payload.otp_code)
@@ -252,7 +243,8 @@ async def submit_gift(
 
             saved_files = save_validated_images(settings.upload_dir, validated_images)
 
-            if existing is not None and existing["status"] == "rejected":
+            if existing is not None:
+                previous_status = existing["status"]
                 submission_id = int(existing["id"])
                 old_rows = conn.execute(
                     "SELECT storage_name FROM submission_images WHERE submission_id = ?",
@@ -263,7 +255,7 @@ async def submit_gift(
                     "DELETE FROM submission_images WHERE submission_id = ?",
                     (submission_id,),
                 )
-                # Overwrite previously rejected submission as requested.
+                # Overwrite existing submission (pending, approved, or rejected) and require re-review.
                 conn.execute(
                     """
                     UPDATE submissions
@@ -284,7 +276,10 @@ async def submit_gift(
                         submission_id,
                     ),
                 )
-                message = "已覆盖原记录并重新提交，请耐心等待管理员审核，结果将发送至您的邮箱。"
+                if previous_status == "approved":
+                    message = "已修改礼物信息并重新提交（原审核通过状态已重置），请耐心等待重新审核，结果将发送至您的邮箱。"
+                else:
+                    message = "已覆盖原记录并重新提交，请耐心等待管理员审核，结果将发送至您的邮箱。"
             else:
                 cursor = conn.execute(
                     """
