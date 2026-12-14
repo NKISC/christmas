@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -35,6 +37,7 @@ from ..storage import (
 )
 
 router = APIRouter(prefix="/api/public", tags=["public"])
+logger = logging.getLogger("christmas.public")
 
 
 def _client_ip(request: Request) -> str:
@@ -210,6 +213,7 @@ async def submit_gift(
     request: Request,
 ) -> SubmissionCreateResponse:
     settings = request.app.state.settings
+    mailer: Mailer = request.app.state.mailer
     payload, validated_images = await _parse_submission_request(
         request,
         max_count=settings.max_images_per_submission,
@@ -329,6 +333,7 @@ async def submit_gift(
                 (submission_id,),
             ).fetchone()
             image_count = len(saved_files)
+            submission_deadline = state.submission_deadline
     except Exception:
         if saved_files:
             delete_stored_files(settings.upload_dir, [name for name, _ in saved_files])
@@ -336,6 +341,20 @@ async def submit_gift(
 
     if old_storage_names:
         delete_stored_files(settings.upload_dir, old_storage_names)
+
+    try:
+        await mailer.send_submission_received(
+            to_email=saved["email"],
+            nickname=saved["nickname"],
+            short_description=saved["short_description"],
+            deadline_iso=submission_deadline,
+        )
+    except MailDeliveryError as exc:
+        logger.warning(
+            "Failed sending submission confirmation to %s: %s",
+            saved["email"],
+            exc,
+        )
 
     return SubmissionCreateResponse(
         message=message,

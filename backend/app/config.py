@@ -42,7 +42,7 @@ def utc_now_iso() -> str:
 def format_display_time(iso_str: str) -> str:
     """Format an ISO timestamp in UTC+8 for user-facing emails."""
     dt = parse_iso_datetime(iso_str).astimezone(SHANGHAI_TZ)
-    return dt.strftime("%Y年%m月%d日 %H:%M (UTC+8)")
+    return f"{dt.month}月{dt.day}日 {dt.strftime('%H:%M')}"
 
 
 class Settings(BaseSettings):
@@ -67,7 +67,7 @@ class Settings(BaseSettings):
 
     default_submission_deadline: str = "2026-12-23T23:59:00+08:00"
     default_reveal_time: str = "2026-12-25T13:00:00+08:00"
-    default_event_location: str = "公能楼 A203"
+    default_event_location: str = "公能楼 A205"
 
     otp_ttl_seconds: int = 600
     otp_cooldown_seconds: int = 60
@@ -75,7 +75,7 @@ class Settings(BaseSettings):
 
     mail_backend: str = "console"  # console | himalaya | smtp
     mail_from: str = "gift-exchange@outlook.com"
-    mail_from_name: str = "Christmas Gift Exchange"
+    mail_from_name: str = "Secret Santas"
 
     himalaya_bin: str = "himalaya"
     himalaya_account: str = ""

@@ -144,6 +144,18 @@ def test_full_gift_exchange_lifecycle(env):
     r3 = _submit_user(client, mailer, "carol@example.com", "Carol", "圣诞香薰蜡烛", "松木肉桂味大豆蜡香薰礼盒")
     assert r3.status_code == 200
 
+    # Submission confirmation emails should be sent with nickname, gift description, and Secret Santas branding
+    sub_confirm_emails = [
+        m for m in mailer.sent if m["subject"] == "🎄 叮咚！你的圣诞礼物报名已送达！"
+    ]
+    assert len(sub_confirm_emails) == 3
+    alice_confirm = [m for m in sub_confirm_emails if m["to"] == "alice@example.com"][0]
+    assert "Hi Alice！" in alice_confirm["text"]
+    assert "温暖毛线围巾" in alice_confirm["text"]
+    assert "等待审核 ⏳" in alice_confirm["text"]
+    assert "—— Secret Santas" in alice_confirm["text"]
+    assert settings.frontend_url in alice_confirm["text"]
+
     # Duplicate submission while pending is blocked
     dup = client.post("/api/public/otp/send", json={"email": "alice@example.com", "purpose": "submit"})
     assert dup.status_code == 409
@@ -163,7 +175,10 @@ def test_full_gift_exchange_lifecycle(env):
     assert rej.status_code == 200
     assert rej.json()["mail_sent"] is True
     assert any(
-        m["to"] == "carol@example.com" and "请补充礼物的具体品牌和全新状态说明" in m["text"]
+        m["to"] == "carol@example.com"
+        and m["subject"] == "💌 来自 Secret Santas 的一条小小提醒！"
+        and "请补充礼物的具体品牌和全新状态说明" in m["text"]
+        and "—— Secret Santas" in m["text"]
         for m in mailer.sent
     )
 
@@ -174,6 +189,12 @@ def test_full_gift_exchange_lifecycle(env):
         )
         assert app_resp.status_code == 200
         assert app_resp.json()["mail_sent"] is True
+
+    approved_emails = [
+        m for m in mailer.sent if m["subject"] == "🎉 恭喜！你已成功加入圣诞礼物交换计划！"
+    ]
+    assert len(approved_emails) == 2
+    assert any("Hi Alice！" in m["text"] and "公能楼 A203" in m["text"] for m in approved_emails)
 
     # Approved count should now be 2 and nicknames should only include approved users
     status_after_two = client.get("/api/public/status").json()
@@ -267,12 +288,16 @@ def test_full_gift_exchange_lifecycle(env):
     notify_res = asyncio.run(dispatch_pending_reveal_emails(settings, mailer, force=False))
     assert notify_res.sent_count == 3
     assert notify_res.failed_count == 0
-    reveal_emails = [m for m in mailer.sent if "已揭晓" in m["subject"]]
+    reveal_emails = [
+        m for m in mailer.sent if m["subject"] == "🎁 It's Time! 圣诞礼物抽签正式开始！"
+    ]
     assert len(reveal_emails) == 3
     for rm in reveal_emails:
         assert "围巾" not in rm["text"]
         assert "咖啡" not in rm["text"]
         assert "香薰" not in rm["text"]
+        assert "立即抽签" in rm["text"]
+        assert "—— Secret Santas" in rm["text"]
 
     # Calling notify again is idempotent (0 newly sent, 3 already notified)
     notify_res2 = client.post("/api/admin/notify-reveal", headers=admin_hdr).json()

@@ -276,6 +276,7 @@ async def approve_submission(
             (submission_id,),
         ).fetchone()
         updated_images = _fetch_images_for_submission(conn, submission_id)
+        submission_deadline = state.submission_deadline
         reveal_time = state.reveal_time
         event_location = state.event_location
 
@@ -288,6 +289,7 @@ async def approve_submission(
             short_description=updated["short_description"],
             reveal_time_iso=reveal_time,
             event_location=event_location,
+            deadline_iso=submission_deadline,
         )
     except MailDeliveryError as exc:
         mail_sent = False

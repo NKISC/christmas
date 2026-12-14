@@ -61,11 +61,6 @@
           <p class="cloud-empty__title">The first stockings are still being hung.</p>
           <p class="cloud-empty__copy">已审核通过的参与者昵称会在这里汇聚成一片星光词云。</p>
         </div>
-
-        <div class="cloud-vessel__footer">
-          <ShieldCheck :size="14" :stroke-width="1.75" />
-          <span>仅展示已通过审核的参与者昵称 · 邮箱与礼物信息始终保密</span>
-        </div>
       </div>
     </div>
   </section>

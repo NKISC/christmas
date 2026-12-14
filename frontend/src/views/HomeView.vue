@@ -159,9 +159,6 @@
 
       <ExchangeRules />
 
-      <footer class="page-footer">
-        <p class="page-footer__sig">Nankai Secondary School International Department · Gift Exchange</p>
-      </footer>
     </div>
 
     <!-- Quiet corner link to Admin Dashboard -->
