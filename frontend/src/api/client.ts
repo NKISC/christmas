@@ -123,21 +123,47 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'https://christmas.ememem
   '',
 )
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+// Generous timeouts to accommodate slow or high-latency server links when transferring images.
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
+const IMAGE_TRANSFER_TIMEOUT_MS = 10 * 60 * 1000 // 10 minutes
+const IMAGE_DOWNLOAD_MAX_RETRIES = 2
+
+function extractErrorDetail(body: any, fallback = '请求失败，请稍后重试。'): string {
+  if (body?.detail) {
+    if (typeof body.detail === 'string') return body.detail
+    if (Array.isArray(body.detail) && body.detail[0]?.msg) return body.detail[0].msg
+  }
+  return fallback
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
   const isFormData = options.body instanceof FormData
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...((options.headers as Record<string, string>) || {}),
   }
 
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers,
+      signal: controller.signal,
     })
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('请求超时，服务器网络较慢，请稍后重试。', 408)
+    }
     throw new ApiError('无法连接到服务器，请检查网络或稍后再试。', 0)
+  } finally {
+    window.clearTimeout(timer)
   }
 
   let body: any = null
@@ -148,18 +174,61 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    let detail = '请求失败，请稍后重试。'
-    if (body?.detail) {
-      if (typeof body.detail === 'string') {
-        detail = body.detail
-      } else if (Array.isArray(body.detail) && body.detail[0]?.msg) {
-        detail = body.detail[0].msg
-      }
-    }
-    throw new ApiError(detail, res.status)
+    throw new ApiError(extractErrorDetail(body), res.status)
   }
 
   return body as T
+}
+
+function uploadFormWithProgress<T>(
+  path: string,
+  form: FormData,
+  options: {
+    timeoutMs?: number
+    onProgress?: (percent: number) => void
+  } = {},
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? IMAGE_TRANSFER_TIMEOUT_MS
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE}${path}`, true)
+    xhr.timeout = timeoutMs
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0 && options.onProgress) {
+        const pct = Math.min(100, Math.round((event.loaded / event.total) * 100))
+        options.onProgress(pct)
+      }
+    }
+
+    xhr.onload = () => {
+      let body: any = null
+      try {
+        body = JSON.parse(xhr.responseText)
+      } catch {
+        body = null
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T)
+      } else {
+        reject(new ApiError(extractErrorDetail(body), xhr.status))
+      }
+    }
+
+    xhr.onerror = () => {
+      reject(new ApiError('网络连接中断，上传失败，请稍后重试。', 0))
+    }
+
+    xhr.ontimeout = () => {
+      reject(new ApiError('上传超时（服务器网络较慢），请稍后重试或适当压缩图片。', 408))
+    }
+
+    xhr.onabort = () => {
+      reject(new ApiError('上传已取消。', 0))
+    }
+
+    xhr.send(form)
+  })
 }
 
 export const api = {
@@ -178,14 +247,17 @@ export const api = {
     })
   },
 
-  submitGift(payload: {
-    email: string
-    otp_code: string
-    nickname: string
-    short_description: string
-    detailed_description: string
-    images?: File[]
-  }): Promise<{ message: string; submission: SubmissionSummary }> {
+  submitGift(
+    payload: {
+      email: string
+      otp_code: string
+      nickname: string
+      short_description: string
+      detailed_description: string
+      images?: File[]
+    },
+    onProgress?: (percent: number) => void,
+  ): Promise<{ message: string; submission: SubmissionSummary }> {
     const form = new FormData()
     form.append('email', payload.email)
     form.append('otp_code', payload.otp_code)
@@ -195,9 +267,9 @@ export const api = {
     for (const file of payload.images || []) {
       form.append('images', file)
     }
-    return request('/api/public/submissions', {
-      method: 'POST',
-      body: form,
+    return uploadFormWithProgress('/api/public/submissions', form, {
+      timeoutMs: IMAGE_TRANSFER_TIMEOUT_MS,
+      onProgress,
     })
   },
 
@@ -221,20 +293,52 @@ export const api = {
     })
   },
 
-  async adminFetchImageBlobUrl(token: string, imageId: number): Promise<string> {
-    let res: Response
-    try {
-      res = await fetch(`${API_BASE}/api/admin/images/${imageId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    } catch {
-      throw new ApiError('无法加载图片，请检查网络连接。', 0)
+  async adminFetchImageBlobUrl(
+    token: string,
+    imageId: number,
+    options: { timeoutMs?: number; retries?: number } = {},
+  ): Promise<string> {
+    const timeoutMs = options.timeoutMs ?? IMAGE_TRANSFER_TIMEOUT_MS
+    const maxRetries = options.retries ?? IMAGE_DOWNLOAD_MAX_RETRIES
+    let lastError: ApiError | null = null
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetch(`${API_BASE}/api/admin/images/${imageId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        if (!res.ok) {
+          // Do not retry auth or 404 client errors.
+          if (res.status >= 400 && res.status < 500 && res.status !== 408) {
+            throw new ApiError('图片加载失败。', res.status)
+          }
+          throw new ApiError(`图片加载失败（HTTP ${res.status}）。`, res.status)
+        }
+        const blob = await res.blob()
+        return URL.createObjectURL(blob)
+      } catch (err) {
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408) {
+          throw err
+        }
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          lastError = new ApiError('图片加载超时，请点击重试。', 408)
+        } else if (err instanceof ApiError) {
+          lastError = err
+        } else {
+          lastError = new ApiError('无法加载图片，请检查网络连接。', 0)
+        }
+        if (attempt < maxRetries) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1500 * (attempt + 1)))
+        }
+      } finally {
+        window.clearTimeout(timer)
+      }
     }
-    if (!res.ok) {
-      throw new ApiError('图片加载失败。', res.status)
-    }
-    const blob = await res.blob()
-    return URL.createObjectURL(blob)
+
+    throw lastError || new ApiError('图片加载失败。', 0)
   },
 
   adminApprove(token: string, id: number): Promise<AdminReviewActionResult> {

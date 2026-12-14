@@ -138,8 +138,20 @@
           </div>
 
           <button type="submit" class="btn-primary" :disabled="submitting || !canSubmit">
-            {{ submitting ? '正在提交...' : '确认提交礼物' }}
+            {{ submitButtonLabel }}
           </button>
+
+          <div v-if="submitting && selectedImages.length > 0" class="upload-progress-wrap">
+            <div class="upload-progress-track">
+              <div
+                class="upload-progress-bar"
+                :style="{ width: `${uploadProgress ?? 0}%` }"
+              />
+            </div>
+            <p class="upload-progress-hint">
+              正在上传 {{ selectedImages.length }} 张附图，网络较慢时可能需要数分钟，请耐心等待不要关闭页面。
+            </p>
+          </div>
         </form>
       </div>
     </div>
@@ -181,6 +193,7 @@ const selectedImages = ref<SelectedImageItem[]>([])
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const submitting = ref(false)
+const uploadProgress = ref<number | null>(null)
 const errorMsg = ref('')
 const successMessage = ref('')
 const submittedSummary = ref<SubmissionSummary | null>(null)
@@ -275,6 +288,17 @@ const canSubmit = computed(() => {
   )
 })
 
+const submitButtonLabel = computed(() => {
+  if (!submitting.value) return '确认提交礼物'
+  if (selectedImages.value.length > 0 && uploadProgress.value !== null) {
+    if (uploadProgress.value < 100) {
+      return `正在上传图片 ${uploadProgress.value}%...`
+    }
+    return '上传完成，正在保存...'
+  }
+  return '正在提交...'
+})
+
 async function handleSubmit() {
   errorMsg.value = ''
   if (!canSubmit.value) {
@@ -283,15 +307,21 @@ async function handleSubmit() {
   }
 
   submitting.value = true
+  uploadProgress.value = selectedImages.value.length > 0 ? 0 : null
   try {
-    const res = await api.submitGift({
-      email: email.value.trim(),
-      otp_code: otpCode.value.trim(),
-      nickname: nickname.value.trim(),
-      short_description: shortDescription.value.trim(),
-      detailed_description: detailedDescription.value.trim(),
-      images: selectedImages.value.map((item) => item.file),
-    })
+    const res = await api.submitGift(
+      {
+        email: email.value.trim(),
+        otp_code: otpCode.value.trim(),
+        nickname: nickname.value.trim(),
+        short_description: shortDescription.value.trim(),
+        detailed_description: detailedDescription.value.trim(),
+        images: selectedImages.value.map((item) => item.file),
+      },
+      (pct) => {
+        uploadProgress.value = pct
+      },
+    )
     successMessage.value = res.message
     submittedSummary.value = res.submission
     clearSelectedImages()
@@ -300,6 +330,7 @@ async function handleSubmit() {
     errorMsg.value = err instanceof ApiError ? err.message : '提交失败，请稍后重试。'
   } finally {
     submitting.value = false
+    uploadProgress.value = null
   }
 }
 
@@ -477,5 +508,31 @@ function handleDone() {
   margin: 8px 0 0;
   font-size: 11.5px;
   color: #8f6b6d;
+}
+
+.upload-progress-wrap {
+  margin-top: 12px;
+}
+
+.upload-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(152, 16, 26, 0.12);
+  overflow: hidden;
+}
+
+.upload-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #a8131d, #d69c32);
+  transition: width 0.2s ease;
+}
+
+.upload-progress-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #7c5255;
+  text-align: center;
 }
 </style>

@@ -19,7 +19,7 @@ Group=www-data
 WorkingDirectory=/opt/nkisc-christmas/backend
 EnvironmentFile=/opt/nkisc-christmas/backend/.env
 # Keep --workers 1 so SQLite and the background reveal email watcher run cleanly in a single process.
-ExecStart=/opt/nkisc-christmas/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+ExecStart=/opt/nkisc-christmas/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --timeout-keep-alive 120
 Restart=on-failure
 RestartSec=5
 

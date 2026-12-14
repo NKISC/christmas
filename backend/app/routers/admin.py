@@ -222,7 +222,7 @@ def get_admin_submission_image(
         media_type=row["content_type"],
         headers={
             "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, max-age=300",
+            "Cache-Control": "private, max-age=3600",
         },
     )
 

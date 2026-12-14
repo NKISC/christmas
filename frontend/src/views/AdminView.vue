@@ -168,7 +168,7 @@
                           :src="imageBlobUrls[img.id]"
                           :alt="img.original_name"
                         />
-                        <span v-else-if="imageErrors[img.id]" class="admin-img-fallback">加载失败</span>
+                        <span v-else-if="imageErrors[img.id]" class="admin-img-fallback">点击重试</span>
                         <span v-else class="admin-img-fallback">加载中...</span>
                       </button>
                     </div>
@@ -409,7 +409,17 @@
             :alt="activeLightboxImage.original_name"
             class="lightbox-img"
           />
-          <div v-else class="lightbox-loading">图片加载中...</div>
+          <div v-else-if="imageErrors[activeLightboxImage.id]" class="lightbox-loading">
+            <p class="lightbox-error-text">图片加载失败（可能因服务器网络较慢导致）</p>
+            <button
+              type="button"
+              class="lightbox-retry-btn"
+              @click="loadSingleImage(activeLightboxImage.id)"
+            >
+              重新加载图片
+            </button>
+          </div>
+          <div v-else class="lightbox-loading">图片加载中，请耐心等待...</div>
           <div class="lightbox-meta">
             <span>{{ activeLightboxImage.original_name }}</span>
             <span>·</span>
@@ -509,18 +519,45 @@ function revokeAllImageUrls() {
   loadingImageIds.clear()
 }
 
+const IMAGE_PREFETCH_CONCURRENCY = 2
+
+async function loadSingleImage(imageId: number, authToken: string = token.value) {
+  if (!authToken || imageBlobUrls[imageId] || loadingImageIds.has(imageId)) return
+  loadingImageIds.add(imageId)
+  delete imageErrors[imageId]
+  try {
+    const url = await api.adminFetchImageBlobUrl(authToken, imageId)
+    if (token.value === authToken) {
+      imageBlobUrls[imageId] = url
+      delete imageErrors[imageId]
+    } else {
+      URL.revokeObjectURL(url)
+    }
+  } catch {
+    if (token.value === authToken) {
+      imageErrors[imageId] = true
+    }
+  } finally {
+    loadingImageIds.delete(imageId)
+  }
+}
+
 async function prefetchSubmissionImages(data: AdminOverview) {
-  const validIds = new Set<number>()
+  const validIds: number[] = []
+  const validIdSet = new Set<number>()
   for (const sub of data.submissions) {
     for (const img of sub.images) {
-      validIds.add(img.id)
+      if (!validIdSet.has(img.id)) {
+        validIdSet.add(img.id)
+        validIds.push(img.id)
+      }
     }
   }
 
   // Revoke any cached blob URLs for images that were deleted/overwritten
   for (const key of Object.keys(imageBlobUrls)) {
     const id = Number(key)
-    if (!validIds.has(id)) {
+    if (!validIdSet.has(id)) {
       URL.revokeObjectURL(imageBlobUrls[id])
       delete imageBlobUrls[id]
       delete imageErrors[id]
@@ -528,24 +565,18 @@ async function prefetchSubmissionImages(data: AdminOverview) {
   }
 
   const currentToken = token.value
-  if (!currentToken) return
+  if (!currentToken || validIds.length === 0) return
 
+  // Limit concurrent image downloads so slow server links are not saturated.
+  const queue = validIds.filter((id) => !imageBlobUrls[id] && !loadingImageIds.has(id))
+  const workerCount = Math.min(IMAGE_PREFETCH_CONCURRENCY, queue.length)
   await Promise.all(
-    Array.from(validIds).map(async (imageId) => {
-      if (imageBlobUrls[imageId] || loadingImageIds.has(imageId)) return
-      loadingImageIds.add(imageId)
-      try {
-        const url = await api.adminFetchImageBlobUrl(currentToken, imageId)
-        if (token.value === currentToken) {
-          imageBlobUrls[imageId] = url
-          delete imageErrors[imageId]
-        } else {
-          URL.revokeObjectURL(url)
+    Array.from({ length: workerCount }, async () => {
+      while (queue.length > 0 && token.value === currentToken) {
+        const nextId = queue.shift()
+        if (nextId !== undefined) {
+          await loadSingleImage(nextId, currentToken)
         }
-      } catch {
-        imageErrors[imageId] = true
-      } finally {
-        loadingImageIds.delete(imageId)
       }
     }),
   )
@@ -554,6 +585,10 @@ async function prefetchSubmissionImages(data: AdminOverview) {
 function openLightbox(images: AdminSubmissionImage[], index: number) {
   lightboxImages.value = images
   lightboxIndex.value = index
+  const target = images[index]
+  if (target && !imageBlobUrls[target.id]) {
+    void loadSingleImage(target.id)
+  }
 }
 
 function closeLightbox() {
@@ -565,6 +600,10 @@ function stepLightbox(delta: number) {
   const len = lightboxImages.value.length
   if (len <= 1) return
   lightboxIndex.value = (lightboxIndex.value + delta + len) % len
+  const target = lightboxImages.value[lightboxIndex.value]
+  if (target && !imageBlobUrls[target.id]) {
+    void loadSingleImage(target.id)
+  }
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -1379,6 +1418,27 @@ onBeforeUnmount(() => {
   color: #fff3dc;
   font-size: 15px;
   padding: 40px;
+  text-align: center;
+}
+
+.lightbox-error-text {
+  margin: 0 0 14px;
+  color: #ffd8d8;
+}
+
+.lightbox-retry-btn {
+  border: 1px solid rgba(255, 224, 150, 0.55);
+  background: rgba(168, 19, 29, 0.85);
+  color: #fff8ea;
+  border-radius: 999px;
+  padding: 8px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lightbox-retry-btn:hover {
+  background: #be1a25;
 }
 
 .lightbox-meta {
