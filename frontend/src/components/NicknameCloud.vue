@@ -68,7 +68,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { Sparkles } from 'lucide-vue-next'
 
 const props = defineProps<{
   nicknames: string[]
