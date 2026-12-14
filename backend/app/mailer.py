@@ -7,10 +7,27 @@ import smtplib
 import subprocess
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
+from functools import lru_cache
+from pathlib import Path
 
 from .config import Settings, format_display_time
 
 logger = logging.getLogger("christmas.mailer")
+
+HERO_BANNER_CID = "gift-exchange-hero@nkisc-christmas"
+HERO_BANNER_PATH = Path(__file__).resolve().parent / "assets" / "email-hero-banner.jpg"
+
+
+@lru_cache(maxsize=1)
+def _load_hero_banner_bytes() -> bytes | None:
+    try:
+        return HERO_BANNER_PATH.read_bytes()
+    except OSError:
+        logger.warning(
+            "Hero banner asset missing at %s; falling back to text header.",
+            HERO_BANNER_PATH,
+        )
+        return None
 
 
 class MailDeliveryError(RuntimeError):
@@ -45,6 +62,17 @@ class Mailer:
         msg["Message-ID"] = make_msgid()
         msg.set_content(text_body, subtype="plain", charset="utf-8")
         msg.add_alternative(html_body, subtype="html", charset="utf-8")
+        banner_bytes = _load_hero_banner_bytes()
+        if banner_bytes and f"cid:{HERO_BANNER_CID}" in html_body:
+            html_part = msg.get_payload()[1]
+            html_part.add_related(
+                banner_bytes,
+                maintype="image",
+                subtype="jpeg",
+                cid=f"<{HERO_BANNER_CID}>",
+                filename="gift-exchange-hero.jpg",
+                disposition="inline",
+            )
         return msg
 
     def _send_via_himalaya_sync(self, msg: EmailMessage) -> None:
@@ -128,16 +156,27 @@ class Mailer:
                 return
             raise MailDeliveryError(f"不支持的邮件后端配置：{backend}")
 
-    def _wrap_html(self, title: str, body_html: str) -> str:
+    def _wrap_html(self, body_html: str) -> str:
+        if _load_hero_banner_bytes() is not None:
+            header_html = (
+                f'<div style="background-color:#7d0912;line-height:0;font-size:0;">'
+                f'<img src="cid:{HERO_BANNER_CID}" alt="Gift Exchange" width="540" '
+                f'style="display:block;width:100%;max-width:540px;height:auto;border:0;outline:none;text-decoration:none;" />'
+                f'</div>'
+            )
+        else:
+            header_html = (
+                '<div style="background:linear-gradient(135deg,#7a0a12,#a8131d);padding:28px 24px;text-align:center;">'
+                '<div style="color:#f7d271;font-size:28px;font-weight:700;letter-spacing:1px;">Gift Exchange</div>'
+                '</div>'
+            )
+
         return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"></head>
 <body style="margin:0;padding:24px;background-color:#2c0408;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;">
   <div style="max-width:540px;margin:0 auto;background:#fffaf5;border-radius:16px;overflow:hidden;border:1px solid #e7c98f;">
-    <div style="background:linear-gradient(135deg,#7a0a12,#a8131d);padding:28px 24px;text-align:center;">
-      <div style="color:#f7d271;font-size:26px;font-weight:700;letter-spacing:1px;">Christmas Gift Exchange</div>
-      <div style="color:#fbe9cf;font-size:14px;margin-top:6px;">{html.escape(title)}</div>
-    </div>
+    {header_html}
     <div style="padding:28px 26px;color:#3b1619;font-size:15px;line-height:1.85;">
       {body_html}
     </div>
@@ -163,7 +202,6 @@ class Mailer:
             f"—— Secret Santas\n"
         )
         html_body = self._wrap_html(
-            "邮箱验证 · Secret Santas",
             f"""
             <p style="margin:0 0 12px;">Hi！</p>
             <p style="margin:0 0 14px;">Secret Santas 的圣诞工作室收到你的验证请求啦！🎅<br>
@@ -204,7 +242,6 @@ class Mailer:
             f"—— Secret Santas\n"
         )
         html_body = self._wrap_html(
-            "报名已送达 · 等待审核",
             f"""
             <p style="margin:0 0 12px;">Hi <strong>{html.escape(nickname)}</strong>！</p>
             <p style="margin:0 0 14px;">你的圣诞礼物报名已经成功送达 Secret Santas 的圣诞工作室啦！🎅<br>
@@ -266,7 +303,6 @@ class Mailer:
             f"—— Secret Santas\n"
         )
         html_body = self._wrap_html(
-            "审核通过 · 圣诞活动邀请函",
             f"""
             <p style="margin:0 0 12px;">Hi <strong>{html.escape(nickname)}</strong>！</p>
             <p style="margin:0 0 14px;">好消息！你的礼物已经顺利通过了 Secret Santas 的审核！<br>
@@ -316,7 +352,6 @@ class Mailer:
             f"—— Secret Santas\n"
         )
         html_body = self._wrap_html(
-            "来自 Secret Santas 的小小提醒",
             f"""
             <p style="margin:0 0 12px;">Hi <strong>{html.escape(nickname)}</strong>！</p>
             <p style="margin:0 0 14px;">感谢你报名参加我们的圣诞礼物交换活动！💗<br>
@@ -373,7 +408,6 @@ class Mailer:
             f"—— Secret Santas\n"
         )
         html_body = self._wrap_html(
-            "圣诞礼物抽签正式开始",
             f"""
             <p style="margin:0 0 12px;">Hi <strong>{html.escape(nickname)}</strong>！</p>
             <p style="margin:0 0 14px;">激动人心的时刻终于到了！<br>

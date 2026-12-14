@@ -418,6 +418,10 @@ def test_himalaya_mailer_command_and_post_match_invalidation(env, monkeypatch):
     ]
     assert b"student@example.com" in captured["input"]
     assert b"From: Santa <santa@outlook.com>" in captured["input"]
+    assert b"multipart/related" in captured["input"]
+    assert b"Content-ID: <gift-exchange-hero@nkisc-christmas>" in captured["input"]
+    assert b"Content-Type: image/jpeg" in captured["input"]
+    assert b"cid:gift-exchange-hero@nkisc-christmas" in captured["input"]
 
     # Verify approving a new submission after unrevealed manual match clears stale match
     _submit_user(client, mailer, "u1@example.com", "U1", "礼1", "详1")
