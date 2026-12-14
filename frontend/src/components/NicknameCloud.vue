@@ -10,9 +10,6 @@
         <h2 id="community-heading" class="section-title">
           Good company. <em class="section-title__accent">Great surprises.</em>
         </h2>
-        <p class="section-subtitle">
-          A little gift, a new connection, and one very merry Christmas across our international school community.
-        </p>
       </header>
 
       <div class="cloud-vessel">

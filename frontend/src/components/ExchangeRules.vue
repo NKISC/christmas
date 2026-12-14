@@ -14,7 +14,11 @@
       </header>
 
       <div class="rules-folio">
-        <article v-for="rule in rules" :key="rule.num" class="rule-cell">
+        <article
+          v-for="rule in rules"
+          :key="rule.num"
+          class="rule-cell"
+        >
           <div class="rule-cell__top">
             <span class="rule-num">{{ rule.num }}</span>
             <div class="rule-headings">
@@ -23,8 +27,32 @@
             </div>
           </div>
 
-          <p class="rule-body-en">{{ rule.bodyEn }}</p>
           <p class="rule-body-cn">{{ rule.bodyCn }}</p>
+        </article>
+
+        <article class="rule-cell rule-cell--wide">
+          <div class="rule-cell__top">
+            <span class="rule-num">05</span>
+            <div class="rule-headings">
+              <h3 class="rule-title-en">From Our Team</h3>
+              <p class="rule-title-cn">小编的话</p>
+            </div>
+          </div>
+
+          <div class="team-note">
+            <p class="rule-body-cn">
+              本来是一个觉得非常有意思的想法，结果发现落实的时候真的好麻烦qwq。最后这个活动能以这样的形式跟大家见面是我们整个小团队共同的努力💪。可能中间报名过程有点麻烦，不过希望大家还是能踊跃参与！🥹
+            </p>
+            <p class="rule-body-cn">
+              至于为什么选择通过邮箱呢？是为了帮助大家提前适应，多查看邮箱嘻嘻～😁
+            </p>
+            <p class="rule-body-cn">
+              最后，因为这的确是一个很值得进行下去的事情，如果大家谁有意向接任的话，欢迎通过
+              <a class="team-note__email" href="mailto:christmas.nkisc@outlook.com">christmas.nkisc@outlook.com</a>
+              联系我们！💗
+            </p>
+            <p class="team-note__sig">———— Secret Santas</p>
+          </div>
         </article>
       </div>
     </div>
@@ -35,46 +63,28 @@
 const rules = [
   {
     num: '01',
-    titleEn: 'Who Can Join',
-    titleCn: '参与对象',
-    bodyEn: 'Current students and teachers of Nankai Secondary School International Department.',
-    bodyCn: '南开中学国际部在校师生均可参加。',
+    titleEn: 'Who Can Join & Gifts',
+    titleCn: '参与对象与礼物要求',
+    bodyCn:
+      '南开中学国际部在校师生均可参加。礼物价格不得超过100元，应安全、适宜、适合随机交换，请认真挑选。',
   },
   {
     num: '02',
-    titleEn: 'The Gift',
-    titleCn: '礼物要求',
-    bodyEn: 'Keep it at or below CNY 100, safe, thoughtful and suitable for a random exchange.',
-    bodyCn: '礼物价格不得超过100元，应安全、适宜、适合随机交换，请认真挑选。',
-  },
-  {
-    num: '03',
     titleEn: 'Registration',
     titleCn: '报名方式',
-    bodyEn: 'Verify your email and submit your nickname and gift description by 23 December at 24:00.',
     bodyCn: '请于12月23日24:00前验证邮箱，提交个人昵称和礼物描述，也可以附上礼物图片。',
   },
   {
-    num: '04',
+    num: '03',
     titleEn: 'Thoughtful Review',
     titleCn: '礼物审核',
-    bodyEn: 'Secret Santas reviews each gift. Emails, gift details and review records stay private.',
     bodyCn: 'Secret Santas 将审核礼物。邮箱、礼物内容及审核信息将被保密，昵称经本人同意后公开展示。',
   },
   {
-    num: '05',
+    num: '04',
     titleEn: 'The Exchange',
     titleCn: '活动流程',
-    bodyEn: 'Arrive at 公能楼 A205 at 13:00 on 25 December, draw a nickname, and hand over your gift in person.',
     bodyCn: '请于12月25日13:00到达公能楼A205。抽签开放后，每位参与者随机获得一个昵称并亲手赠送礼物。',
-  },
-  {
-    num: '06',
-    titleEn: 'From Our Team',
-    titleCn: '小编的话',
-    bodyEn: 'A small idea became a team effort. Thank you for joining—future organizers are always welcome!',
-    bodyCn:
-      '本来是一个觉得非常有意思的想法，落实起来却真的不容易。最后能以这样的形式见面，是整个小团队共同的努力！欢迎踊跃参与，也欢迎联系我们接任未来的活动组织工作。',
   },
 ]
 </script>
@@ -165,11 +175,13 @@ const rules = [
   background-color: rgba(255, 224, 150, 0.035);
 }
 
-.rule-cell:nth-child(odd) {
+.rule-cell:not(.rule-cell--wide):nth-child(odd) {
   border-right: 1px solid rgba(246, 206, 114, 0.16);
 }
 
-.rule-cell:nth-last-child(-n + 2) {
+.rule-cell--wide {
+  grid-column: 1 / -1;
+  border-right: none;
   border-bottom: none;
 }
 
@@ -212,18 +224,39 @@ const rules = [
   color: rgba(247, 205, 110, 0.86);
 }
 
-.rule-body-en {
-  margin: 0 0 10px;
-  font-size: 13.5px;
-  line-height: 1.68;
-  color: rgba(248, 226, 194, 0.72);
-}
-
 .rule-body-cn {
   margin: 0;
   font-size: 14.5px;
-  line-height: 1.75;
+  line-height: 1.8;
   color: rgba(255, 248, 236, 0.94);
+}
+
+.team-note {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-note__email {
+  color: #f7cd6e;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(247, 205, 110, 0.5);
+  transition: color 0.18s ease, text-decoration-color 0.18s ease;
+}
+
+.team-note__email:hover {
+  color: #fff2be;
+  text-decoration-color: #fff2be;
+}
+
+.team-note__sig {
+  margin: 6px 0 0;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #f5c963;
 }
 
 @media (max-width: 760px) {
@@ -231,11 +264,11 @@ const rules = [
     grid-template-columns: 1fr;
   }
 
-  .rule-cell:nth-child(odd) {
+  .rule-cell:not(.rule-cell--wide):nth-child(odd) {
     border-right: none;
   }
 
-  .rule-cell:nth-last-child(-n + 2) {
+  .rule-cell {
     border-bottom: 1px solid rgba(246, 206, 114, 0.16);
   }
 
