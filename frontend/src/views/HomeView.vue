@@ -138,17 +138,6 @@
         <span class="section-divider__line" />
       </div>
 
-      <NicknameCloud
-        :nicknames="approvedNicknames"
-        :approved-count="status?.approved_count ?? 0"
-      />
-
-      <div class="section-divider" aria-hidden="true">
-        <span class="section-divider__line" />
-        <span class="section-divider__diamond" />
-        <span class="section-divider__line" />
-      </div>
-
       <ExchangeProcess />
 
       <div class="section-divider" aria-hidden="true">
@@ -193,7 +182,6 @@ import sideRightOrnament from '../assets/side-right-ornament.webp'
 import ExchangeProcess from '../components/ExchangeProcess.vue'
 import ExchangeRules from '../components/ExchangeRules.vue'
 import FestiveBackdrop from '../components/FestiveBackdrop.vue'
-import NicknameCloud from '../components/NicknameCloud.vue'
 import QueryModal from '../components/QueryModal.vue'
 import SnowfallCanvas from '../components/SnowfallCanvas.vue'
 import SubmitModal from '../components/SubmitModal.vue'
@@ -207,8 +195,6 @@ const queryModalOpen = ref(false)
 const resubmitEmail = ref('')
 
 const modalsOpen = computed(() => submitModalOpen.value || queryModalOpen.value)
-
-const approvedNicknames = computed(() => status.value?.approved_nicknames ?? [])
 
 const heroRevealTime = computed(() => {
   if (!status.value) return { dateText: '', timeText: '' }
